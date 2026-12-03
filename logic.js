@@ -110,121 +110,9 @@ document.addEventListener('DOMContentLoaded', () => {
     selectionBox.className = 'absolute border-2 border-[var(--ring-color)] bg-[var(--ring-color)]/20 hidden z-50 pointer-events-none';
     dom.viewerViewport.appendChild(selectionBox);
 
-    // --- REWRITTEN & CENTRALIZED DRAG-AND-DROP LOGIC ---
+    // --- DRAG-AND-DROP STATE ---
     let dragSource = null;
     let dropTarget = null;
-
-    function handleDragStart(e) {
-        e.stopPropagation();
-        const id = this.dataset.id;
-        if (!state.selected.has(id)) {
-            state.selected.clear();
-            state.selected.add(id);
-            updateSelectionVisuals();
-        }
-        activeDrag = { type: 'internal' };
-        dragSource = {
-            type: this.dataset.type,
-            parentIdx: parseInt(this.dataset.parentIdx ?? this.dataset.idx),
-            pageIdx: this.dataset.pageIdx !== undefined ? parseInt(this.dataset.pageIdx) : null,
-            selectedIds: Array.from(state.selected)
-        };
-        e.dataTransfer.setData('application/x-combine-plus-internal', 'true');
-        e.dataTransfer.effectAllowed = 'move';
-        setTimeout(() => this.classList.add('dragging'), 0);
-    }
-
-    function handleDragEnd(e) {
-        if (activeDrag && activeDrag.type === 'internal') {
-            this.classList.remove('dragging');
-            resetMarkers();
-            document.querySelectorAll('.drop-target-bg').forEach(el => el.classList.remove('drop-target-bg'));
-        }
-        activeDrag = null;
-        dragSource = null;
-        dropTarget = null;
-    }
-
-    function handleItemReorderDragOver(e) {
-        if (!dragSource) return;
-        resetMarkers();
-        document.querySelectorAll('.drop-target-bg').forEach(el => el.classList.remove('drop-target-bg'));
-        if (state.view === 'grid') {
-            gridDragOver(e);
-        } else {
-            listDragOver(e);
-        }
-    }
-
-    function handleItemReorderDrop(e) {
-        resetMarkers();
-        document.querySelectorAll('.drop-target-bg').forEach(el => el.classList.remove('drop-target-bg'));
-
-        if (!dropTarget || !dragSource) return;
-
-        try {
-            saveState();
-            const idsToMove = new Set(dragSource.selectedIds);
-            const itemsToMove = [];
-            const originalTopLevelIndices = [];
-
-            for (let i = state.items.length - 1; i >= 0; i--) {
-                const item = state.items[i];
-                if (item.pages) {
-                    for (let j = item.pages.length - 1; j >= 0; j--) {
-                        if (idsToMove.has(item.pages[j].id)) {
-                            itemsToMove.unshift(item.pages.splice(j, 1)[0]);
-                        }
-                    }
-                }
-                if (idsToMove.has(item.id)) {
-                    originalTopLevelIndices.unshift(i);
-                    itemsToMove.unshift(state.items.splice(i, 1)[0]);
-                }
-            }
-
-            let destIdx = dropTarget.destIdx;
-            if (dropTarget.action.includes('reorder')) {
-                const itemsBeforeDrop = originalTopLevelIndices.filter(i => i < dropTarget.destIdx).length;
-                destIdx -= itemsBeforeDrop;
-            }
-
-            if (dropTarget.action.includes('insert-into-container')) {
-                const container = state.items[destIdx];
-                if (container) {
-                    const pagesToAdd = [];
-                    itemsToMove.forEach(movedItem => {
-                        if (movedItem.pages) pagesToAdd.push(...movedItem.pages);
-                        else pagesToAdd.push(movedItem);
-                    });
-                    container.pages.splice(dropTarget.innerIdx, 0, ...pagesToAdd);
-                    container.expanded = true;
-                    container.isMultiPage = true;
-                }
-            } else if (dropTarget.action.includes('reorder')) {
-                const newItems = itemsToMove.map(movedItem => {
-                    if (movedItem.pages) return movedItem;
-                    const page = movedItem;
-                    return {
-                        id: 'loose_' + Date.now() + Math.random().toString(36).substr(2, 5),
-                        type: page.type || 'page', name: page.name || 'Page',
-                        expanded: true, isMultiPage: false,
-                        color: page.originalColor, thumbBg: page.originalThumbBg,
-                        pages: [page]
-                    };
-                }).filter(Boolean);
-                if (newItems.length > 0) state.items.splice(destIdx, 0, ...newItems);
-            }
-            state.selected.clear();
-            render();
-        } catch (err) {
-            console.error("Drop Error:", err);
-            render();
-        } finally {
-            dragSource = null;
-            dropTarget = null;
-        }
-    }
 
     function handleWindowDragEnter(e) {
         e.preventDefault();
@@ -2756,22 +2644,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        // Check if dragging below the last item in an expanded container.
-        const listBounds = dom.listView.getBoundingClientRect();
-        if (row && state.items[idx].isMultiPage && state.items[idx].expanded) {
-            const body = row.querySelector('.list-child-body');
-            if (body) {
-                const bodyRect = body.getBoundingClientRect();
-                if (e.clientY > bodyRect.bottom - 5) { // Use a small tolerance
-                    const y = row.getBoundingClientRect().bottom + (outerGapSize / 2);
-                    positionMarkerH(listBounds.left, listBounds.width, y);
-                    dropTarget = { action: 'reorder-list-top', destIdx: idx + 1 };
-                    return;
-                }
-            }
-        }
-
         // If no row is found, check if we are at the very top of the list view area.
+        const listBounds = dom.listView.getBoundingClientRect();
         if (!row && e.clientY < listBounds.top + 20) {
             positionMarkerH(listBounds.left, listBounds.width, listBounds.top + (outerGapSize / 2));
             dropTarget = { action: 'reorder-list-top', destIdx: 0 };

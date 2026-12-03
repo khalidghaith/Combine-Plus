@@ -10,7 +10,7 @@ import time
 import traceback
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, StreamObject, DictionaryObject, ArrayObject, TextStringObject, ByteStringObject, NumberObject
+from pypdf.generic import ArrayObject, ByteStringObject
 
 try:
     import fitz
@@ -102,48 +102,6 @@ def merge_pdfs_hybrid(input_data):
         doc.close()
         return temp_path
 
-    def flatten_page_raster(src_path, page_idx, dpi=300):
-        """Renders a PDF page to a high-DPI image and returns path to a new, opaque PDF."""
-        doc = fitz.open(src_path)
-        page = doc[page_idx]
-        pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
-        img_data = pix.tobytes("jpeg")
-        img_pdf_bytes = doc.convert_to_pdf(img_data)
-        fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-        os.close(fd)
-        with open(temp_path, "wb") as f: f.write(img_pdf_bytes)
-        doc.close()
-        return temp_path
-
-    def sanitize_page_transparency(src_path, page_idx):
-        """Attempts to remove transparency markers without rasterizing (Vector Preservation)."""
-        doc = fitz.open(src_path)
-        page = doc[page_idx]
-        
-        # 1. Strip Transparency Groups from the page dictionary
-        page_dict = page.read_contents() # Ensure stream is loaded
-        if page.xref:
-            # Remove the /Group attribute which often triggers 'Transparency used' even if invisible
-            doc.set_object_property(page.xref, "Group", "null")
-
-        # 2. Surgical Alpha Strip for Images
-        for img in page.get_images():
-            xref = img[0]
-            smask = img[1]
-            if smask > 0:
-                # If there's a soft mask, we try to 'Flatten' just this image
-                pix = fitz.Pixmap(doc, xref)
-                if pix.alpha:
-                    # Create opaque version
-                    pix_opaque = fitz.Pixmap(fitz.csRGB, pix)
-                    page.replace_image(xref, pixmap=pix_opaque)
-        
-        fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-        os.close(fd)
-        doc.save(temp_path, garbage=4, deflate=True)
-        doc.close()
-        return temp_path
-
     def process_group(group_items, group_output_path):
         writer = PdfWriter()
         temp_files_to_delete = []
@@ -208,12 +166,8 @@ def merge_pdfs_hybrid(input_data):
             if meta_data.get('title'): writer_meta["/Title"] = meta_data['title']
             if meta_data.get('author'): writer_meta["/Author"] = meta_data['author']
             writer_meta["/Producer"] = "Combine+ Exporter"
-            
-            # Set ID in trailer explicitly for PDF/A compliance
-            id_obj = ArrayObject([ByteStringObject(doc_id), ByteStringObject(doc_id)])
-            
+            writer.add_metadata(writer_meta)
 
-            
             # Final Trailer ID Injection
             if doc_id:
                 writer._ID = ArrayObject([ByteStringObject(doc_id), ByteStringObject(doc_id)])
