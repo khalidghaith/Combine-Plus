@@ -270,8 +270,12 @@ function annotNudgeSelected(dx, dy) {
 
 function annotExport() {
     // Commit any active text edit
-    const textEditor = document.getElementById('annot-text-editor');
-    if (textEditor) textEditor.blur();
+    if (typeof commitActiveTextEditor === 'function') {
+        commitActiveTextEditor(true);
+    } else {
+        const textEditor = document.getElementById('annot-text-editor');
+        if (textEditor) textEditor.blur();
+    }
 
     // Deactivate tools which also finalizes uncommitted shapes
     setActiveTool('POINTER');
@@ -293,6 +297,11 @@ function getActiveAnnotations() {
 // ─── 5. UI Updating ───────────────────────────────────────────────────────────
 
 function setActiveTool(tool) {
+    // Commit any active text edit without bouncing back to POINTER
+    if (typeof commitActiveTextEditor === 'function') {
+        commitActiveTextEditor(true);
+    }
+
     // Abort any in-progress drawing when switching tools
     if (currentAnnotation && tool !== 'SHAPES') {
         if (currentAnnotation.type === 'POLYLINE') {
@@ -378,6 +387,26 @@ function syncQuickColorSwatches() {
     });
 }
 
+function getEditableAnnotationTargets() {
+    const targets = [];
+    if (AnnotationState.selectedAnnotationId) {
+        const sel = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
+        if (sel) targets.push(sel);
+    }
+    if (currentAnnotation && !targets.includes(currentAnnotation)) {
+        targets.push(currentAnnotation);
+    }
+    return targets;
+}
+
+function refreshEditedAnnotations() {
+    if (typeof syncActiveTextEditorStyle === 'function') {
+        syncActiveTextEditorStyle();
+    }
+    renderAnnotations();
+    if (currentAnnotation) drawCurrentAnnotationPreview();
+}
+
 function setAnnotColor(colorHex) {
     AnnotationState.currentStrokeColor = colorHex;
     if (colorHex !== 'transparent') {
@@ -394,21 +423,24 @@ function setAnnotColor(colorHex) {
     }
     syncQuickColorSwatches();
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) {
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        if (AnnotationState.selectedAnnotationId) pushHistory();
+        targets.forEach(annot => {
             annot.color = colorHex;
             if (annot.type === 'TEXT' && colorHex !== 'transparent') {
                 annot.textColor = colorHex;
             }
-            renderAnnotations();
-        }
+        });
+        refreshEditedAnnotations();
     }
 }
 
-function setAnnotFillColor(colorHex) {
-    const flyout = document.getElementById('annot-fill-color-flyout');
-    if (flyout) flyout.classList.add('hidden');
+function setAnnotFillColor(colorHex, keepFlyoutOpen = false) {
+    if (!keepFlyoutOpen) {
+        const flyout = document.getElementById('annot-fill-color-flyout');
+        if (flyout) flyout.classList.add('hidden');
+    }
 
     AnnotationState.currentFillColor = colorHex;
     const picker = document.getElementById('annot-fill-picker');
@@ -421,9 +453,11 @@ function setAnnotFillColor(colorHex) {
         if (line) line.style.display = colorHex === 'transparent' ? 'block' : 'none';
     }
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) { annot.fillColor = colorHex; renderAnnotations(); }
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        if (AnnotationState.selectedAnnotationId && !keepFlyoutOpen) pushHistory();
+        targets.forEach(annot => { annot.fillColor = colorHex; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -437,9 +471,11 @@ function setAnnotStrokeStyle(style) {
         }
     });
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) { annot.strokeStyle = style; renderAnnotations(); }
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        if (AnnotationState.selectedAnnotationId) pushHistory();
+        targets.forEach(annot => { annot.strokeStyle = style; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -449,14 +485,16 @@ function setAnnotStroke(thickness) {
     document.querySelectorAll('.annot-stroke-btn').forEach(btn => {
         btn.classList.remove('bg-[var(--border)]');
         const oc = btn.getAttribute('onclick') || '';
-        if (oc.includes(String(thickness))) {
+        if (oc.includes(`(${thickness})`)) {
             btn.classList.add('bg-[var(--border)]');
         }
     });
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) { annot.thickness = thickness; renderAnnotations(); }
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        if (AnnotationState.selectedAnnotationId) pushHistory();
+        targets.forEach(annot => { annot.thickness = thickness; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -464,9 +502,10 @@ function setAnnotStrokeOpacity(opacityVal) {
     const val = parseInt(opacityVal, 10);
     AnnotationState.currentStrokeOpacity = val;
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) { annot.strokeOpacity = val; renderAnnotations(); }
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        targets.forEach(annot => { annot.strokeOpacity = val; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -474,9 +513,10 @@ function setAnnotFillOpacity(opacityVal) {
     const val = parseInt(opacityVal, 10);
     AnnotationState.currentFillOpacity = val;
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot) { annot.fillOpacity = val; renderAnnotations(); }
+    const targets = getEditableAnnotationTargets();
+    if (targets.length > 0) {
+        targets.forEach(annot => { annot.fillOpacity = val; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -488,12 +528,10 @@ function setAnnotFontSize(size) {
     const lbl = document.getElementById('annot-font-size-label');
     if (lbl) lbl.textContent = val + 'px';
 
-    if (AnnotationState.selectedAnnotationId) {
-        const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
-        if (annot && annot.type === 'TEXT') {
-            annot.fontSize = val;
-            renderAnnotations();
-        }
+    const targets = getEditableAnnotationTargets().filter(a => a.type === 'TEXT');
+    if (targets.length > 0) {
+        targets.forEach(annot => { annot.fontSize = val; });
+        refreshEditedAnnotations();
     }
 }
 
@@ -516,6 +554,7 @@ function updatePropertyUIFromAnnotation(annot) {
             const line = document.getElementById('annot-stroke-none-line');
             if (line) line.style.display = annot.color === 'transparent' ? 'block' : 'none';
         }
+        syncQuickColorSwatches();
     }
     if (annot.fillColor) {
         AnnotationState.currentFillColor = annot.fillColor;
@@ -577,6 +616,9 @@ function updateToolbarUI() {
     const activeTool = AnnotationState.currentActiveTool;
     const isShape = activeTool === 'SHAPES';
     const st = AnnotationState.currentShapeType;
+    const selectedAnnot = AnnotationState.selectedAnnotationId
+        ? AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId)
+        : null;
 
     setBtnActive('tool-pointer', activeTool === 'POINTER');
     setBtnActive('tool-pen', activeTool === 'PEN');
@@ -624,23 +666,26 @@ function updateToolbarUI() {
     // Secondary properties panel visibility
     const secPanel = document.getElementById('annot-secondary-panel');
     if (secPanel) {
-        const isPointerWithSelection = activeTool === 'POINTER' && AnnotationState.selectedAnnotationId;
-        const dimmed = ['POINTER', 'ERASER', 'BLUR'].includes(activeTool) && !isPointerWithSelection;
+        const hasEditableSelection = !!(selectedAnnot && selectedAnnot.type !== 'BLUR');
+        const dimmed = ['POINTER', 'ERASER', 'BLUR'].includes(activeTool) && !hasEditableSelection;
         secPanel.style.opacity = dimmed ? '0.3' : '1';
         secPanel.style.pointerEvents = dimmed ? 'none' : 'auto';
     }
 
-    // Show/hide font size control vs stroke size control based on active tool
+    // Show/hide font size control vs stroke size control based on active tool or selected TEXT annotation
     const fontSizeGroup = document.getElementById('annot-font-size-group');
     const fontDivider = document.getElementById('annot-font-size-divider');
     const strokeGroup = document.getElementById('annot-strokes');
     const styleGroup = document.getElementById('annot-stroke-styles-container');
     if (fontSizeGroup && strokeGroup) {
-        if (activeTool === 'TEXT' || activeTool === 'TEXT_CALLOUT') {
+        const showFont = activeTool === 'TEXT' || activeTool === 'TEXT_CALLOUT' || (selectedAnnot && selectedAnnot.type === 'TEXT');
+        if (showFont) {
             fontSizeGroup.classList.remove('hidden');
+            fontSizeGroup.classList.add('flex');
             if (fontDivider) fontDivider.classList.remove('hidden');
         } else {
             fontSizeGroup.classList.add('hidden');
+            fontSizeGroup.classList.remove('flex');
             if (fontDivider) fontDivider.classList.add('hidden');
         }
         if (strokeGroup) strokeGroup.classList.remove('hidden');
@@ -840,39 +885,42 @@ function drawAnnotation(ctx, annot) {
                 intersectY = elbowY + t * dy;
             }
 
-            ctx.save();
-            ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
-            ctx.lineWidth = annot.thickness;
-            if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
-            else if (annot.strokeStyle === 'dotted') ctx.setLineDash([annot.thickness, annot.thickness * 2]);
-            else ctx.setLineDash([]);
+            const hasLeaderStroke = annot.strokeStyle !== 'none' && annot.color && annot.color !== 'transparent' && annot.thickness > 0;
+            if (hasLeaderStroke) {
+                ctx.save();
+                ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
+                ctx.lineWidth = annot.thickness;
+                if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
+                else if (annot.strokeStyle === 'dotted') ctx.setLineDash([annot.thickness, annot.thickness * 2]);
+                else ctx.setLineDash([]);
 
-            ctx.beginPath();
-            ctx.moveTo(intersectX, intersectY);
-            ctx.lineTo(elbowX, elbowY);
-            ctx.lineTo(headX, headY);
-            if (annot.strokeStyle !== 'none') ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(intersectX, intersectY);
+                ctx.lineTo(elbowX, elbowY);
+                ctx.lineTo(headX, headY);
+                ctx.stroke();
 
-            const angle = Math.atan2(headY - elbowY, headX - elbowX);
-            const headlen = 12;
+                const angle = Math.atan2(headY - elbowY, headX - elbowX);
+                const headlen = 12;
 
-            ctx.save();
-            ctx.setLineDash([]);
-            ctx.beginPath();
-            ctx.moveTo(headX, headY);
-            ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
-            ctx.moveTo(headX, headY);
-            ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
-            if (annot.strokeStyle !== 'none') ctx.stroke();
-            ctx.restore();
-            ctx.restore();
+                ctx.save();
+                ctx.setLineDash([]);
+                ctx.beginPath();
+                ctx.moveTo(headX, headY);
+                ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
+                ctx.moveTo(headX, headY);
+                ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
+                ctx.stroke();
+                ctx.restore();
+                ctx.restore();
+            }
         }
 
         if (annot.fillColor && annot.fillColor !== 'transparent') {
             ctx.fillStyle = hexToRgba(annot.fillColor, fOpacity);
             ctx.fillRect(-padding, -padding, textWidth + padding * 2, textHeight * lines.length + padding * 2);
         }
-        if (annot.color && annot.thickness > 0 && annot.strokeStyle !== 'none') {
+        if (annot.color && annot.color !== 'transparent' && annot.thickness > 0 && annot.strokeStyle !== 'none') {
             ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
             ctx.lineWidth = annot.thickness;
             if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
@@ -1518,8 +1566,13 @@ function handlePointerDown(e) {
     // Allow Space+Drag panning to pass through to viewer
     if (window.isViewerSpacePanning) return;
 
-    // If text editor is open, let it blur/commit naturally
-    if (document.getElementById('annot-text-editor')) return;
+    // If text editor is open, commit it cleanly on canvas click
+    if (document.getElementById('annot-text-editor')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof commitActiveTextEditor === 'function') commitActiveTextEditor(false);
+        return;
+    }
 
     ['annot-color-flyout', 'annot-fill-color-flyout', 'annot-eraser-flyout', 'annot-shapes-flyout', 'annot-text-flyout'].forEach(id => {
         const el = document.getElementById(id);
@@ -1686,9 +1739,12 @@ function handlePointerDown(e) {
                 // Close shape securely on click if near start point
                 currentAnnotation.closed = true;
                 currentAnnotation.points.pop(); // remove floating point
-                commitAnnotation(currentAnnotation);
+                const committed = currentAnnotation;
+                commitAnnotation(committed);
+                AnnotationState.selectedAnnotationId = committed.id;
                 currentAnnotation = null;
                 isDrawing = false;
+                updateToolbarUI();
             } else {
                 let px = x, py = y;
                 if (e.shiftKey && currentAnnotation.points.length > 1) {
@@ -1735,9 +1791,12 @@ function handlePointerDown(e) {
                 }
             }
             currentAnnotation.updateEndPoint(px, py);
-            commitAnnotation(currentAnnotation);
+            const committed = currentAnnotation;
+            commitAnnotation(committed);
+            AnnotationState.selectedAnnotationId = committed.id;
             currentAnnotation = null;
             isDrawing = false;
+            updateToolbarUI();
         }
         renderAnnotations();
         if (currentAnnotation) drawCurrentAnnotationPreview();
@@ -1774,6 +1833,8 @@ function handlePointerDown(e) {
                 isDraggingSelection = true;
                 dragOffset = { x: x - annot.x, y: y - annot.y };
                 isDrawing = false;
+                updatePropertyUIFromAnnotation(annot);
+                updateToolbarUI();
                 renderAnnotations();
                 return;
             }
@@ -1785,6 +1846,7 @@ function handlePointerDown(e) {
             textColor: AnnotationState.currentTextColor,
             fillColor: AnnotationState.currentFillColor,
             strokeStyle: AnnotationState.currentStrokeStyle,
+            thickness: AnnotationState.currentStrokeWidth,
             strokeOpacity: AnnotationState.currentStrokeOpacity,
             fillOpacity: AnnotationState.currentFillOpacity,
             fontSize: AnnotationState.currentFontSize,
@@ -1793,6 +1855,7 @@ function handlePointerDown(e) {
 
         commitAnnotation(node);
         AnnotationState.selectedAnnotationId = node.id;
+        updateToolbarUI();
         renderAnnotations();
         enterTextEditMode(node);
         isDrawing = false;
@@ -1815,6 +1878,8 @@ function handlePointerDown(e) {
                     isDraggingSelection = true;
                     dragOffset = { x: x - annot.x, y: y - annot.y };
                     isDrawing = false;
+                    updatePropertyUIFromAnnotation(annot);
+                    updateToolbarUI();
                     renderAnnotations();
                     return;
                 }
@@ -1826,6 +1891,7 @@ function handlePointerDown(e) {
                 textColor: AnnotationState.currentTextColor,
                 fillColor: AnnotationState.currentFillColor,
                 strokeStyle: AnnotationState.currentStrokeStyle,
+                thickness: AnnotationState.currentStrokeWidth,
                 strokeOpacity: AnnotationState.currentStrokeOpacity,
                 fillOpacity: AnnotationState.currentFillOpacity,
                 fontSize: AnnotationState.currentFontSize,
@@ -1872,6 +1938,7 @@ function handlePointerDown(e) {
             isDrawing = false;
             commitAnnotation(node);
             AnnotationState.selectedAnnotationId = node.id;
+            updateToolbarUI();
             renderAnnotations();
             enterTextEditMode(node);
         }
@@ -2343,13 +2410,19 @@ function handleDoubleClick(e) {
         finishPolyline();
         return;
     }
-    // Edit text annotation
-    if (AnnotationState.currentActiveTool === 'POINTER' || AnnotationState.currentActiveTool === 'TEXT') {
+    // Edit text / callout annotation
+    if (AnnotationState.currentActiveTool === 'POINTER' ||
+        AnnotationState.currentActiveTool === 'TEXT' ||
+        AnnotationState.currentActiveTool === 'TEXT_CALLOUT') {
         const hitId = hitTestAnnotation(x, y);
         if (hitId) {
             AnnotationState.selectedAnnotationId = hitId;
             const annot = AnnotationState.annotations.find(a => a.id === hitId);
-            if (annot && annot.type === 'TEXT') enterTextEditMode(annot);
+            if (annot && annot.type === 'TEXT') {
+                updatePropertyUIFromAnnotation(annot);
+                updateToolbarUI();
+                enterTextEditMode(annot);
+            }
         }
     }
 }
@@ -2423,10 +2496,44 @@ function eraseAtPoint(x, y) {
 
 // ─── 13. Text Edit Mode ───────────────────────────────────────────────────────
 
+let _activeTextEditorCommit = null;
+let _activeTextEditorSync = null;
+let _isToolbarPointerDown = false;
+
+document.addEventListener('pointerdown', (e) => {
+    const inToolbar = !!(e.target && e.target.closest('#annotation-toolbar'));
+    const inTextEditor = !!(e.target && e.target.closest('#annot-text-editor'));
+    const inCanvas = !!(e.target && e.target.closest('#annot-canvas'));
+    if (inToolbar) {
+        _isToolbarPointerDown = true;
+        setTimeout(() => { _isToolbarPointerDown = false; }, 300);
+    } else if (!inTextEditor && !inCanvas && _activeTextEditorCommit) {
+        _activeTextEditorCommit(false);
+    }
+}, true);
+
+function commitActiveTextEditor(skipToolSwitch = false) {
+    if (typeof _activeTextEditorCommit === 'function') {
+        _activeTextEditorCommit(skipToolSwitch);
+    }
+}
+
+function syncActiveTextEditorStyle() {
+    if (typeof _activeTextEditorSync === 'function') {
+        _activeTextEditorSync();
+    }
+}
+
 function enterTextEditMode(annot) {
     if (!annot || annot.type !== 'TEXT') return;
 
+    // Commit any previously open editor cleanly before starting a new one
+    if (_activeTextEditorCommit) _activeTextEditorCommit(true);
+
     annot._isEditing = true;
+    AnnotationState.selectedAnnotationId = annot.id;
+    updatePropertyUIFromAnnotation(annot);
+    updateToolbarUI();
 
     // Determine smart anchor based on elbow quadrant relative to box center
     let horizontalAnchor = 'left';
@@ -2523,28 +2630,55 @@ function enterTextEditMode(annot) {
         }
     };
 
-    const commit = () => {
+    const syncStyle = () => {
         if (!document.body.contains(textarea)) return;
+        const curS = pdfRenderState.scale || 1.0;
+        const nextColor = annot.textColor || (annot.color === 'transparent' ? '#000000' : annot.color);
+        textarea.style.color = nextColor;
+        textarea.style.font = `${annot.fontSize * curS}px ${annot.fontFamily}`;
+        updateSize();
+    };
+
+    const commit = (skipToolSwitch = false) => {
+        if (!document.body.contains(textarea)) return;
+        _activeTextEditorCommit = null;
+        _activeTextEditorSync = null;
         annot.text = textarea.value;
         delete annot._isEditing;
+        textarea.remove();
+
         if (!annot.text.trim()) {
             const idx = AnnotationState.annotations.indexOf(annot);
             if (idx > -1) AnnotationState.annotations.splice(idx, 1);
             AnnotationState.selectedAnnotationId = null;
+            updateToolbarUI();
         } else {
-            setActiveTool('POINTER');
-            AnnotationState.selectedAnnotationId = annot.id;
+            if (!skipToolSwitch) {
+                setActiveTool('POINTER');
+                AnnotationState.selectedAnnotationId = annot.id;
+                updatePropertyUIFromAnnotation(annot);
+                updateToolbarUI();
+            } else {
+                AnnotationState.selectedAnnotationId = annot.id;
+            }
         }
-        textarea.remove();
         renderAnnotations();
     };
 
+    _activeTextEditorCommit = commit;
+    _activeTextEditorSync = syncStyle;
+
     textarea.addEventListener('input', updateSize);
-    textarea.addEventListener('blur', commit);
+    textarea.addEventListener('blur', (ev) => {
+        // Keep text editor open while adjusting stroke/fill/font properties in the toolbar
+        if (_isToolbarPointerDown) return;
+        if (ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('#annotation-toolbar')) return;
+        commit(false);
+    });
     textarea.addEventListener('keydown', (ev) => {
         ev.stopPropagation();
-        if (ev.key === 'Escape') commit();
-        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); commit(); }
+        if (ev.key === 'Escape') commit(false);
+        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); commit(false); }
     });
 
     document.body.appendChild(textarea);
@@ -2836,6 +2970,7 @@ window.annotDeleteSelected = annotDeleteSelected;
 window.annotDuplicateSelected = annotDuplicateSelected;
 window.annotNudgeSelected = annotNudgeSelected;
 window.annotExport = annotExport;
+window.commitActiveTextEditor = commitActiveTextEditor;
 window.finishPolyline = finishPolyline;
 window.updateToolbarUI = updateToolbarUI;
 window.renderAnnotations = renderAnnotations;

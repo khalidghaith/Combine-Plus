@@ -1575,8 +1575,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!state.viewer.isOpen) return null;
 
         // Commit any active text edit before compositing
-        const textEditor = document.getElementById('annot-text-editor');
-        if (textEditor) textEditor.blur();
+        if (typeof window.commitActiveTextEditor === 'function') {
+            window.commitActiveTextEditor(true);
+        } else {
+            const textEditor = document.getElementById('annot-text-editor');
+            if (textEditor) textEditor.blur();
+        }
 
         const outCanvas = document.createElement('canvas');
         const outCtx = outCanvas.getContext('2d');
