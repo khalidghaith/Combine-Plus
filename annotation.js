@@ -19,6 +19,7 @@ window.toggleAnnotationMode = function (forceOpen) {
     const ac = document.getElementById('annot-canvas');
     if (!tb || !ac) return;
 
+    const wasAnnotationMode = isAnnotationMode;
     isAnnotationMode = (typeof forceOpen === 'boolean') ? forceOpen : !isAnnotationMode;
 
     const btnAnnotate = document.getElementById('btn-viewer-annotate');
@@ -40,6 +41,9 @@ window.toggleAnnotationMode = function (forceOpen) {
         setActiveTool('POINTER');
         AnnotationState.selectedAnnotationId = null;
         renderAnnotations();
+        if (wasAnnotationMode && pdfRenderState.pageId) {
+            saveCurrentPageAnnotations();
+        }
     }
 };
 
@@ -2864,13 +2868,27 @@ function loadAnnotations(pageId) {
 function saveCurrentPageAnnotations() {
     if (!pdfRenderState.pageId) return;
 
+    // Commit any active text edit before saving
+    if (typeof commitActiveTextEditor === 'function') {
+        commitActiveTextEditor(true);
+    }
+    // Finalize any in-progress polyline
+    if (currentAnnotation && currentAnnotation.type === 'POLYLINE' && currentAnnotation.points.length > 2) {
+        currentAnnotation.points.pop();
+        commitAnnotation(currentAnnotation);
+        currentAnnotation = null;
+        isDrawing = false;
+    }
+
     const activeNodes = getActiveAnnotations();
+    const serialized = JSON.stringify(activeNodes);
+    if (serialized === AnnotationState.initialSnapshot) return;
 
     if (activeNodes.length === 0) {
         if (window.updatePageAnnotation) {
             window.updatePageAnnotation(pdfRenderState.pageId, null);
         }
-        AnnotationState.initialSnapshot = JSON.stringify([]);
+        AnnotationState.initialSnapshot = serialized;
         return;
     }
 
@@ -2891,11 +2909,11 @@ function saveCurrentPageAnnotations() {
             pageHeight,
             rotation: pageRot,
             _unrotated: true, // Tag identifying it uses the new robust rotation system
-            nodes: JSON.parse(JSON.stringify(activeNodes))
+            nodes: JSON.parse(serialized)
         });
     }
 
-    AnnotationState.initialSnapshot = JSON.stringify(activeNodes);
+    AnnotationState.initialSnapshot = serialized;
 }
 
 window.saveCurrentPageAnnotations = saveCurrentPageAnnotations;

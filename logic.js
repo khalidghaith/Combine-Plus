@@ -1554,13 +1554,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    window.closeViewer = function (force) {
-        const isForce = force === true;
-        if (!isForce && typeof window.hasAnnotationsChanged === 'function' && window.hasAnnotationsChanged()) {
-            if (confirm("You have unsaved annotations. Are you sure you want to close without saving?")) {
-                window.closeViewer(true);
-            }
-            return;
+    window.closeViewer = function () {
+        if (typeof window.saveCurrentPageAnnotations === 'function') {
+            window.saveCurrentPageAnnotations();
         }
         state.viewer.isOpen = false;
         dom.viewerModal.classList.add('opacity-0');
@@ -1950,8 +1946,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.viewerPrevPage = function () { navigateViewer(-1); }
     window.viewerNextPage = function () { navigateViewer(1); }
 
-    async function navigateViewer(dir, force) {
-        const isForce = force === true;
+    async function navigateViewer(dir) {
         // Flatten all pages into a single list for navigation
         const allPages = [];
         state.items.forEach(item => {
@@ -1961,15 +1956,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentIdx = allPages.findIndex(p => p.id === state.viewer.pageId);
         if (currentIdx === -1) return;
 
-        if (!isForce && typeof window.hasAnnotationsChanged === 'function' && window.hasAnnotationsChanged()) {
-            if (confirm("You have unsaved annotations. Are you sure you want to change pages without saving?")) {
-                navigateViewer(dir, true);
-            }
-            return;
-        }
-
         const newIdx = currentIdx + dir;
         if (newIdx >= 0 && newIdx < allPages.length) {
+            if (typeof window.saveCurrentPageAnnotations === 'function') {
+                window.saveCurrentPageAnnotations();
+            }
             // Notify annotation canvas that page is changing (clears per-page annotations)
             window.dispatchEvent(new CustomEvent('viewerPageChanged'));
             state.viewer.pageId = allPages[newIdx].id;
