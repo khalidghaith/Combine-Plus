@@ -57,6 +57,38 @@ const ActiveTool = {
     STEP: 'STEP'
 };
 
+const DEFAULT_TOOL_PRESETS = {
+    PEN: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    HIGHLIGHTER: { color: '#FBBF24', textColor: '#FBBF24', fillColor: 'transparent', strokeStyle: 'solid', thickness: 5, strokeOpacity: 40, fillOpacity: 100, fontSize: 16 },
+    SHAPE_ARROW: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    SHAPE_RECTANGLE: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    SHAPE_ELLIPSE: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    SHAPE_LINE: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    SHAPE_POLYLINE: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    TEXT: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    TEXT_CALLOUT: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 },
+    STEP: { color: '#EF4444', textColor: '#EF4444', fillColor: 'transparent', strokeStyle: 'solid', thickness: 2, strokeOpacity: 100, fillOpacity: 100, fontSize: 16 }
+};
+
+function loadInitialToolPresets() {
+    const merged = {};
+    for (const [k, v] of Object.entries(DEFAULT_TOOL_PRESETS)) {
+        merged[k] = { ...v };
+    }
+    try {
+        const raw = localStorage.getItem('combine-annot-tool-presets');
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            for (const [k, v] of Object.entries(parsed)) {
+                if (merged[k] && v && typeof v === 'object') {
+                    merged[k] = { ...merged[k], ...v };
+                }
+            }
+        }
+    } catch (_) { }
+    return merged;
+}
+
 const AnnotationState = {
     currentActiveTool: ActiveTool.POINTER,
     lastUsedTool: 'SHAPES',
@@ -71,6 +103,7 @@ const AnnotationState = {
     currentStrokeOpacity: 100,
     currentFillOpacity: 100,
     currentFontSize: 16,        // Dedicated font size (not mapped from stroke)
+    toolPresets: loadInitialToolPresets(),
     selectedAnnotationId: null,
     annotations: [],
     historyStack: [],           // NEW: Snapshot-based history
@@ -78,6 +111,102 @@ const AnnotationState = {
     isEditing: false,
     initialSnapshot: null
 };
+
+function getToolPresetKey(tool = AnnotationState.currentActiveTool, shapeType = AnnotationState.currentShapeType) {
+    if (tool === 'SHAPES') return `SHAPE_${shapeType || 'ARROW'}`;
+    if (['PEN', 'HIGHLIGHTER', 'TEXT', 'TEXT_CALLOUT', 'STEP'].includes(tool)) return tool;
+    return null;
+}
+
+function persistToolPresets() {
+    try {
+        localStorage.setItem('combine-annot-tool-presets', JSON.stringify(AnnotationState.toolPresets));
+    } catch (_) { }
+}
+
+function saveActiveToolPreset(patch) {
+    const key = getToolPresetKey();
+    if (!key) return;
+    if (!AnnotationState.toolPresets[key]) {
+        AnnotationState.toolPresets[key] = { ...(DEFAULT_TOOL_PRESETS[key] || DEFAULT_TOOL_PRESETS.PEN) };
+    }
+    Object.assign(AnnotationState.toolPresets[key], patch);
+    persistToolPresets();
+}
+
+function applyToolPreset(tool, shapeType) {
+    const key = getToolPresetKey(tool, shapeType);
+    if (!key) return;
+    const preset = AnnotationState.toolPresets[key] || DEFAULT_TOOL_PRESETS[key];
+    if (!preset) return;
+
+    AnnotationState.currentStrokeColor = preset.color;
+    AnnotationState.currentTextColor = preset.textColor || (preset.color !== 'transparent' ? preset.color : '#000000');
+    AnnotationState.currentFillColor = preset.fillColor;
+    AnnotationState.currentStrokeStyle = preset.strokeStyle;
+    AnnotationState.currentStrokeWidth = preset.thickness;
+    AnnotationState.currentStrokeOpacity = preset.strokeOpacity;
+    AnnotationState.currentFillOpacity = preset.fillOpacity;
+    AnnotationState.currentFontSize = preset.fontSize;
+
+    syncPropertyControlsUI();
+}
+
+function syncPropertyControlsUI() {
+    const strokeColor = AnnotationState.currentStrokeColor;
+    const textColor = AnnotationState.currentTextColor;
+    const strokePicker = document.getElementById('annot-color-picker');
+    const displayStroke = strokeColor === 'transparent' ? textColor : strokeColor;
+    if (strokePicker && displayStroke && displayStroke !== 'transparent' && strokePicker.value !== displayStroke) {
+        strokePicker.value = displayStroke;
+    }
+    const strokeBtn = document.getElementById('annot-current-color-btn');
+    if (strokeBtn) {
+        strokeBtn.style.backgroundColor = strokeColor === 'transparent' ? 'white' : strokeColor;
+        const line = document.getElementById('annot-stroke-none-line');
+        if (line) line.style.display = strokeColor === 'transparent' ? 'block' : 'none';
+    }
+    syncQuickColorSwatches();
+
+    const fillColor = AnnotationState.currentFillColor;
+    const fillPicker = document.getElementById('annot-fill-picker');
+    if (fillPicker && fillColor && fillColor !== 'transparent' && fillPicker.value !== fillColor) {
+        fillPicker.value = fillColor;
+    }
+    const fillBtn = document.getElementById('annot-current-fill-btn');
+    if (fillBtn) {
+        fillBtn.style.backgroundColor = fillColor === 'transparent' ? 'white' : fillColor;
+        const line = document.getElementById('annot-fill-none-line');
+        if (line) line.style.display = fillColor === 'transparent' ? 'block' : 'none';
+    }
+
+    document.querySelectorAll('.annot-style-btn').forEach(btn => {
+        btn.classList.remove('bg-[var(--border)]');
+        const oc = btn.getAttribute('onclick') || '';
+        if (oc.includes(`'${AnnotationState.currentStrokeStyle}'`)) {
+            btn.classList.add('bg-[var(--border)]');
+        }
+    });
+
+    document.querySelectorAll('.annot-stroke-btn').forEach(btn => {
+        btn.classList.remove('bg-[var(--border)]');
+        const oc = btn.getAttribute('onclick') || '';
+        if (oc.includes(`(${AnnotationState.currentStrokeWidth})`)) {
+            btn.classList.add('bg-[var(--border)]');
+        }
+    });
+
+    const strokeOp = document.getElementById('annot-stroke-opacity-slider');
+    if (strokeOp) strokeOp.value = AnnotationState.currentStrokeOpacity;
+
+    const fillOp = document.getElementById('annot-fill-opacity-slider');
+    if (fillOp) fillOp.value = AnnotationState.currentFillOpacity;
+
+    const fontSl = document.getElementById('annot-font-size-slider');
+    const fontLb = document.getElementById('annot-font-size-label');
+    if (fontSl) fontSl.value = AnnotationState.currentFontSize;
+    if (fontLb) fontLb.textContent = AnnotationState.currentFontSize + 'px';
+}
 
 /**
  * NEW: Take a snapshot of current annotations for undo
@@ -323,16 +452,8 @@ function setActiveTool(tool) {
     isDrawing = false;
     renderAnnotations();
 
-    // Sync opacity for special tools
-    if (tool === 'HIGHLIGHTER') {
-        AnnotationState.currentStrokeOpacity = 40;
-        const sl = document.getElementById('annot-stroke-opacity-slider');
-        if (sl) sl.value = 40;
-    } else if (tool === 'PEN' && AnnotationState.currentStrokeOpacity < 100) {
-        AnnotationState.currentStrokeOpacity = 100;
-        const sl = document.getElementById('annot-stroke-opacity-slider');
-        if (sl) sl.value = 100;
-    }
+    // Load tool-specific stroke, fill, and font preset
+    applyToolPreset(tool, AnnotationState.currentShapeType);
 
     updateToolbarUI();
     updateViewerCursorForAnnotation();
@@ -409,9 +530,13 @@ function refreshEditedAnnotations() {
 
 function setAnnotColor(colorHex) {
     AnnotationState.currentStrokeColor = colorHex;
+    const presetPatch = { color: colorHex };
     if (colorHex !== 'transparent') {
         AnnotationState.currentTextColor = colorHex;
+        presetPatch.textColor = colorHex;
     }
+    saveActiveToolPreset(presetPatch);
+
     const picker = document.getElementById('annot-color-picker');
     if (picker && colorHex !== 'transparent' && picker.value !== colorHex) picker.value = colorHex;
 
@@ -443,6 +568,8 @@ function setAnnotFillColor(colorHex, keepFlyoutOpen = false) {
     }
 
     AnnotationState.currentFillColor = colorHex;
+    saveActiveToolPreset({ fillColor: colorHex });
+
     const picker = document.getElementById('annot-fill-picker');
     if (picker && colorHex !== 'transparent' && picker.value !== colorHex) picker.value = colorHex;
 
@@ -463,6 +590,7 @@ function setAnnotFillColor(colorHex, keepFlyoutOpen = false) {
 
 function setAnnotStrokeStyle(style) {
     AnnotationState.currentStrokeStyle = style;
+    saveActiveToolPreset({ strokeStyle: style });
 
     document.querySelectorAll('.annot-style-btn').forEach(btn => {
         btn.classList.remove('bg-[var(--border)]');
@@ -481,6 +609,7 @@ function setAnnotStrokeStyle(style) {
 
 function setAnnotStroke(thickness) {
     AnnotationState.currentStrokeWidth = thickness;
+    saveActiveToolPreset({ thickness });
 
     document.querySelectorAll('.annot-stroke-btn').forEach(btn => {
         btn.classList.remove('bg-[var(--border)]');
@@ -501,6 +630,7 @@ function setAnnotStroke(thickness) {
 function setAnnotStrokeOpacity(opacityVal) {
     const val = parseInt(opacityVal, 10);
     AnnotationState.currentStrokeOpacity = val;
+    saveActiveToolPreset({ strokeOpacity: val });
 
     const targets = getEditableAnnotationTargets();
     if (targets.length > 0) {
@@ -512,6 +642,7 @@ function setAnnotStrokeOpacity(opacityVal) {
 function setAnnotFillOpacity(opacityVal) {
     const val = parseInt(opacityVal, 10);
     AnnotationState.currentFillOpacity = val;
+    saveActiveToolPreset({ fillOpacity: val });
 
     const targets = getEditableAnnotationTargets();
     if (targets.length > 0) {
@@ -524,6 +655,8 @@ function setAnnotFillOpacity(opacityVal) {
 function setAnnotFontSize(size) {
     const val = parseInt(size, 10);
     AnnotationState.currentFontSize = val;
+    saveActiveToolPreset({ fontSize: val });
+
     // Sync label
     const lbl = document.getElementById('annot-font-size-label');
     if (lbl) lbl.textContent = val + 'px';
@@ -1820,7 +1953,7 @@ function handlePointerDown(e) {
             fillColor: 'transparent',
             strokeStyle: AnnotationState.currentStrokeStyle,
             thickness: AnnotationState.currentStrokeWidth * 3,
-            strokeOpacity: 40,
+            strokeOpacity: AnnotationState.currentStrokeOpacity,
             blendMode: 'multiply'
         });
     } else if (tool === 'TEXT') {
