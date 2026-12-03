@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -11,14 +11,47 @@ let mainWindow;
 let isRendererReady = false;
 let pendingFiles = [];
 
+function getThemeFilePath() {
+    return path.join(app.getPath('userData'), 'theme-pref.json');
+}
+
+function loadSavedTheme() {
+    try {
+        const raw = fs.readFileSync(getThemeFilePath(), 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light')) {
+            return parsed.theme;
+        }
+    } catch (_) { }
+    return 'light';
+}
+
+function applyNativeTheme(theme) {
+    const resolved = theme === 'dark' ? 'dark' : 'light';
+    nativeTheme.themeSource = resolved;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBackgroundColor(resolved === 'dark' ? '#1E1E1E' : '#FDFCF8');
+    }
+    try {
+        fs.writeFileSync(getThemeFilePath(), JSON.stringify({ theme: resolved }), 'utf8');
+    } catch (_) { }
+}
+
+ipcMain.on('set-native-theme', (event, theme) => {
+    applyNativeTheme(theme);
+});
+
 function createWindow() {
+    const initialTheme = loadSavedTheme();
+    nativeTheme.themeSource = initialTheme;
+
     mainWindow = new BrowserWindow({
         width: 1100,
         height: 800,
         minWidth: 800,
         minHeight: 600,
         frame: true,
-        backgroundColor: '#FDFCF8',
+        backgroundColor: initialTheme === 'dark' ? '#1E1E1E' : '#FDFCF8',
         title: '',
         icon: path.join(__dirname, 'icon.ico'),
         webPreferences: {

@@ -38,6 +38,10 @@ body {
     --ring-color: #F97316;
     --selected-border: #F97316;
     --selected-bg: rgba(249, 115, 22, 0.1);
+    --viewer-bg: #ECEEF2;
+    --viewer-nav-bg: rgba(255, 255, 255, 0.9);
+    --viewer-nav-text: #374151;
+    --viewer-nav-border: #E5E7EB;
 }
 
 .theme-dark {
@@ -53,6 +57,10 @@ body {
     --ring-color: #FB923C;
     --selected-border: #FB923C;
     --selected-bg: rgba(251, 146, 60, 0.2);
+    --viewer-bg: #18181B;
+    --viewer-nav-bg: rgba(39, 39, 42, 0.85);
+    --viewer-nav-text: #E5E7EB;
+    --viewer-nav-border: #3F3F46;
 }
 
 /* Markers & Drag Styles */

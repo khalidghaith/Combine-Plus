@@ -77,6 +77,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('theme-icon').className = state.theme === 'light' ? 'fas fa-moon text-xs' : 'fas fa-sun text-xs';
     const autoAnnotChk = document.getElementById('auto-annotate-paste-chk');
     if (autoAnnotChk) autoAnnotChk.checked = !!state.autoAnnotatePaste;
+    if (isElectron && ipcRenderer) {
+        ipcRenderer.send('set-native-theme', state.theme);
+    }
 
     // PDF Caching for Thumbnails
     let pdfDocCache = {};
@@ -1276,6 +1279,9 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.className = `theme-${state.theme}`;
         document.getElementById('app-window').className = `theme-${state.theme} relative`;
         document.getElementById('theme-icon').className = isLight ? 'fas fa-sun text-xs' : 'fas fa-moon text-xs';
+        if (isElectron && ipcRenderer) {
+            ipcRenderer.send('set-native-theme', state.theme);
+        }
         persistSettings();
     }
 
@@ -1532,7 +1538,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (parentItem) state.viewer.itemId = parentItem.id;
 
         dom.viewerModal.classList.remove('hidden');
-        dom.viewerModal.classList.add('bg-black/50');
         // Small delay to allow display:block to apply before opacity transition
         requestAnimationFrame(() => dom.viewerModal.classList.remove('opacity-0'));
 

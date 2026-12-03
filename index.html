@@ -434,7 +434,7 @@
 
     <!-- Detail Viewer Modal -->
     <div id="viewer-modal"
-        class="fixed inset-0 z-[200] bg-black/95 hidden flex flex-col transition-opacity duration-200 opacity-0">
+        class="fixed inset-0 z-[200] bg-[var(--viewer-bg)] hidden flex flex-col transition-opacity duration-200 opacity-0">
         <!-- Viewer Toolbar -->
         <div
             class="flex items-center justify-between px-4 py-3 bg-[#222] text-gray-200 border-b border-gray-800 select-none">
@@ -473,7 +473,7 @@
 
         <!-- Viewer Viewport -->
         <div id="viewer-viewport" class="flex-1 overflow-hidden relative flex p-8 cursor-grab active:cursor-grabbing">
-            <div id="viewer-content-wrapper" class="relative m-auto shadow-2xl min-w-[100px] min-h-[100px]">
+            <div id="viewer-content-wrapper" class="relative m-auto shadow-2xl ring-1 ring-black/10 min-w-[100px] min-h-[100px]">
                 <div id="viewer-content" class="bg-white w-full h-full"></div>
                 <!-- Interactive Drawing Canvas -->
                 <canvas id="annot-canvas" class="absolute pointer-events-none z-[100]"></canvas>
@@ -482,10 +482,10 @@
 
         <!-- Navigation Overlay -->
         <button onclick="viewerPrevPage()"
-            class="absolute left-4 top-1/2 -translate-y-1/2 w-12 h-12 bg-black/50 hover:bg-[var(--accent)] text-white/70 hover:text-white rounded-full flex items-center justify-center backdrop-blur-sm transition-all transform hover:scale-110 z-[300]"><i
+            class="absolute left-4 top-1/2 -translate-y-1/2 w-12 h-12 bg-[var(--viewer-nav-bg)] hover:bg-[var(--accent)] text-[var(--viewer-nav-text)] hover:text-white border border-[var(--viewer-nav-border)] hover:border-transparent shadow-md rounded-full flex items-center justify-center backdrop-blur-sm transition-all transform hover:scale-110 z-[300]"><i
                 class="fas fa-chevron-left"></i></button>
         <button onclick="viewerNextPage()"
-            class="absolute right-4 top-1/2 -translate-y-1/2 w-12 h-12 bg-black/50 hover:bg-[var(--accent)] text-white/70 hover:text-white rounded-full flex items-center justify-center backdrop-blur-sm transition-all transform hover:scale-110 z-[300]"><i
+            class="absolute right-4 top-1/2 -translate-y-1/2 w-12 h-12 bg-[var(--viewer-nav-bg)] hover:bg-[var(--accent)] text-[var(--viewer-nav-text)] hover:text-white border border-[var(--viewer-nav-border)] hover:border-transparent shadow-md rounded-full flex items-center justify-center backdrop-blur-sm transition-all transform hover:scale-110 z-[300]"><i
                 class="fas fa-chevron-right"></i></button>
 
         <!-- Loading Indicator -->
