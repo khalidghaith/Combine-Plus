@@ -97,6 +97,14 @@ ipcMain.handle('save-file-dialog', async (event, options = {}) => {
     }
 });
 
+ipcMain.handle('save-image-dialog', async (event, options = {}) => {
+    return await dialog.showSaveDialog(mainWindow, {
+        title: 'Save Annotated Image',
+        defaultPath: options.defaultName || 'annotated_screenshot.png',
+        filters: [{ name: 'PNG Image', extensions: ['png'] }]
+    });
+});
+
 ipcMain.handle('merge-files', async (event, data) => {
     const { items, outputPath, resizeToFit, metadata, exportOptions, annotationOverlay } = data;
     const tempDir = path.join(app.getPath('temp'), 'combine-plus-temp');

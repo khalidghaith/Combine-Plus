@@ -21,10 +21,18 @@ window.toggleAnnotationMode = function (forceOpen) {
 
     isAnnotationMode = (typeof forceOpen === 'boolean') ? forceOpen : !isAnnotationMode;
 
+    const btnAnnotate = document.getElementById('btn-viewer-annotate');
+    if (btnAnnotate) {
+        btnAnnotate.classList.toggle('bg-[var(--accent)]', isAnnotationMode);
+        btnAnnotate.classList.toggle('text-white', isAnnotationMode);
+        btnAnnotate.classList.toggle('text-[var(--text-sub)]', !isAnnotationMode);
+    }
+
     if (isAnnotationMode) {
         tb.classList.remove('hidden');
         tb.classList.add('flex');
-        setActiveTool('PEN');
+        const resumeTool = AnnotationState.lastUsedTool || 'SHAPES';
+        setActiveTool(resumeTool);
     } else {
         tb.classList.add('hidden');
         tb.classList.remove('flex');
@@ -35,6 +43,8 @@ window.toggleAnnotationMode = function (forceOpen) {
     }
 };
 
+window.getIsAnnotationMode = () => isAnnotationMode;
+
 const ActiveTool = {
     POINTER: 'POINTER',
     PEN: 'PEN',
@@ -42,12 +52,15 @@ const ActiveTool = {
     ERASER: 'ERASER',
     TEXT: 'TEXT',
     TEXT_CALLOUT: 'TEXT_CALLOUT',
-    SHAPES: 'SHAPES'
+    SHAPES: 'SHAPES',
+    BLUR: 'BLUR',
+    STEP: 'STEP'
 };
 
 const AnnotationState = {
     currentActiveTool: ActiveTool.POINTER,
-    currentShapeType: 'POLYLINE',
+    lastUsedTool: 'SHAPES',
+    currentShapeType: 'ARROW',
     currentTextType: 'TEXT',
     currentEraserMode: 'PIXEL',
     currentStrokeColor: '#EF4444',
@@ -192,6 +205,69 @@ function annotDeleteSelected() {
     }
 }
 
+function getNextStepNumber() {
+    let maxNum = 0;
+    for (const a of AnnotationState.annotations) {
+        if (a.type === 'STEP' && typeof a.number === 'number' && a.number > maxNum) {
+            maxNum = a.number;
+        }
+    }
+    return maxNum + 1;
+}
+
+function annotDuplicateSelected() {
+    if (!AnnotationState.selectedAnnotationId) return;
+    const orig = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
+    if (!orig) return;
+
+    const clone = JSON.parse(JSON.stringify(orig));
+    clone.id = 'annot_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+    const offset = 16;
+
+    if (clone.type === 'SHAPE' || clone.type === 'BLUR') {
+        clone.x += offset; clone.y += offset;
+        clone.endX += offset; clone.endY += offset;
+    } else if (clone.type === 'PATH' || clone.type === 'POLYLINE') {
+        clone.x += offset; clone.y += offset;
+        if (clone.points) clone.points.forEach(p => { p.x += offset; p.y += offset; });
+    } else if (clone.type === 'TEXT') {
+        clone.x += offset; clone.y += offset;
+        if (clone.leaderHead) { clone.leaderHead.x += offset; clone.leaderHead.y += offset; }
+        if (clone.leaderElbow) { clone.leaderElbow.x += offset; clone.leaderElbow.y += offset; }
+    } else if (clone.type === 'STEP') {
+        clone.x += offset; clone.y += offset;
+        clone.number = getNextStepNumber();
+    }
+
+    commitAnnotation(clone);
+    AnnotationState.selectedAnnotationId = clone.id;
+    updateToolbarUI();
+    renderAnnotations();
+}
+
+function annotNudgeSelected(dx, dy) {
+    if (!AnnotationState.selectedAnnotationId) return;
+    const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
+    if (!annot) return;
+
+    pushHistory();
+    if (annot.type === 'SHAPE' || annot.type === 'BLUR') {
+        annot.x += dx; annot.y += dy;
+        annot.endX += dx; annot.endY += dy;
+    } else if (annot.type === 'PATH' || annot.type === 'POLYLINE') {
+        annot.x += dx; annot.y += dy;
+        if (annot.points) annot.points.forEach(p => { p.x += dx; p.y += dy; });
+    } else if (annot.type === 'TEXT') {
+        annot.x += dx; annot.y += dy;
+        if (annot.leaderHead) { annot.leaderHead.x += dx; annot.leaderHead.y += dy; }
+        if (annot.leaderElbow) { annot.leaderElbow.x += dx; annot.leaderElbow.y += dy; }
+    } else if (annot.type === 'STEP') {
+        annot.x += dx; annot.y += dy;
+    }
+    updateUndoRedoUI();
+    renderAnnotations();
+}
+
 function annotExport() {
     // Commit any active text edit
     const textEditor = document.getElementById('annot-text-editor');
@@ -230,6 +306,9 @@ function setActiveTool(tool) {
     }
 
     AnnotationState.currentActiveTool = ActiveTool[tool];
+    if (tool && tool !== 'POINTER') {
+        AnnotationState.lastUsedTool = tool;
+    }
     AnnotationState.selectedAnnotationId = null;
     currentAnnotation = null;
     isDrawing = false;
@@ -291,6 +370,14 @@ function setTextType(type) {
     if (flyout) flyout.classList.add('hidden');
 }
 
+function syncQuickColorSwatches() {
+    const activeColor = (AnnotationState.currentStrokeColor || '').toLowerCase();
+    document.querySelectorAll('#annot-quick-swatches .annot-quick-swatch').forEach(btn => {
+        const c = (btn.dataset.color || '').toLowerCase();
+        btn.classList.toggle('active-swatch', c === activeColor);
+    });
+}
+
 function setAnnotColor(colorHex) {
     AnnotationState.currentStrokeColor = colorHex;
     if (colorHex !== 'transparent') {
@@ -305,6 +392,7 @@ function setAnnotColor(colorHex) {
         const line = document.getElementById('annot-stroke-none-line');
         if (line) line.style.display = colorHex === 'transparent' ? 'block' : 'none';
     }
+    syncQuickColorSwatches();
 
     if (AnnotationState.selectedAnnotationId) {
         const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
@@ -478,34 +566,32 @@ function updatePropertyUIFromAnnotation(annot) {
 }
 
 function updateToolbarUI() {
-    const tools = ['pointer', 'pen', 'highlighter', 'eraser', 'shapes'];
-    tools.forEach(tool => {
-        const btn = document.getElementById(`tool-${tool}`);
+    const setBtnActive = (id, active) => {
+        const btn = document.getElementById(id);
         if (!btn) return;
-        if (AnnotationState.currentActiveTool.toLowerCase() === tool) {
-            btn.classList.add('bg-[var(--hover-bg)]', 'text-[var(--accent)]');
-            btn.classList.remove('text-[var(--text-sub)]');
-        } else {
-            btn.classList.remove('bg-[var(--hover-bg)]', 'text-[var(--accent)]');
-            btn.classList.add('text-[var(--text-sub)]');
-        }
-    });
+        btn.classList.toggle('bg-[var(--hover-bg)]', active);
+        btn.classList.toggle('text-[var(--accent)]', active);
+        btn.classList.toggle('text-[var(--text-sub)]', !active);
+    };
 
-    const isTextTool = ['TEXT', 'TEXT_CALLOUT'].includes(AnnotationState.currentActiveTool);
-    const btnText = document.getElementById('tool-text');
-    if (btnText) {
-        if (isTextTool) {
-            btnText.classList.add('bg-[var(--hover-bg)]', 'text-[var(--accent)]');
-            btnText.classList.remove('text-[var(--text-sub)]');
-        } else {
-            btnText.classList.remove('bg-[var(--hover-bg)]', 'text-[var(--accent)]');
-            btnText.classList.add('text-[var(--text-sub)]');
-        }
-    }
+    const activeTool = AnnotationState.currentActiveTool;
+    const isShape = activeTool === 'SHAPES';
+    const st = AnnotationState.currentShapeType;
+
+    setBtnActive('tool-pointer', activeTool === 'POINTER');
+    setBtnActive('tool-pen', activeTool === 'PEN');
+    setBtnActive('tool-highlighter', activeTool === 'HIGHLIGHTER');
+    setBtnActive('tool-arrow', isShape && st === 'ARROW');
+    setBtnActive('tool-rect', isShape && st === 'RECTANGLE');
+    setBtnActive('tool-shapes', isShape && !['ARROW', 'RECTANGLE'].includes(st));
+    setBtnActive('tool-text', ['TEXT', 'TEXT_CALLOUT'].includes(activeTool));
+    setBtnActive('tool-step', activeTool === 'STEP');
+    setBtnActive('tool-blur', activeTool === 'BLUR');
+    setBtnActive('tool-eraser', activeTool === 'ERASER');
 
     const iconTextEl = document.querySelector('#tool-text i');
     if (iconTextEl) {
-        if (AnnotationState.currentActiveTool === 'TEXT_CALLOUT') {
+        if (activeTool === 'TEXT_CALLOUT') {
             iconTextEl.className = 'fas fa-comment-dots text-sm pointer-events-none';
         } else {
             iconTextEl.className = 'fas fa-font text-sm pointer-events-none';
@@ -514,21 +600,21 @@ function updateToolbarUI() {
 
     const iconShapeEl = document.querySelector('#tool-shapes i');
     if (iconShapeEl) {
-        if (AnnotationState.currentActiveTool !== 'SHAPES') {
+        if (!isShape || ['ARROW', 'RECTANGLE'].includes(st)) {
             iconShapeEl.className = 'fas fa-shapes text-sm pointer-events-none';
         } else {
             iconShapeEl.className = 'text-sm pointer-events-none';
-            if (AnnotationState.currentShapeType === 'LINE') iconShapeEl.classList.add('fas', 'fa-slash');
-            else if (AnnotationState.currentShapeType === 'ARROW') iconShapeEl.classList.add('fas', 'fa-arrow-up', 'rotate-45');
-            else if (AnnotationState.currentShapeType === 'POLYLINE') iconShapeEl.classList.add('fas', 'fa-draw-polygon');
-            else if (AnnotationState.currentShapeType === 'RECTANGLE') iconShapeEl.classList.add('far', 'fa-square');
-            else if (AnnotationState.currentShapeType === 'ELLIPSE') iconShapeEl.classList.add('far', 'fa-circle');
+            if (st === 'LINE') iconShapeEl.classList.add('fas', 'fa-slash');
+            else if (st === 'POLYLINE') iconShapeEl.classList.add('fas', 'fa-draw-polygon');
+            else if (st === 'ELLIPSE') iconShapeEl.classList.add('far', 'fa-circle');
         }
     }
 
-    // AnnotCanvas pointer-events: only capture if a drawing tool is active
+    syncQuickColorSwatches();
+
+    // AnnotCanvas pointer-events: only capture if annotation mode is active
     if (annotCanvas) {
-        if (isAnnotationMode) {
+        if (isAnnotationMode && !window.isViewerSpacePanning) {
             annotCanvas.style.pointerEvents = 'auto';
         } else {
             annotCanvas.style.pointerEvents = 'none';
@@ -538,8 +624,8 @@ function updateToolbarUI() {
     // Secondary properties panel visibility
     const secPanel = document.getElementById('annot-secondary-panel');
     if (secPanel) {
-        const isPointerWithSelection = AnnotationState.currentActiveTool === 'POINTER' && AnnotationState.selectedAnnotationId;
-        const dimmed = ['POINTER', 'ERASER'].includes(AnnotationState.currentActiveTool) && !isPointerWithSelection;
+        const isPointerWithSelection = activeTool === 'POINTER' && AnnotationState.selectedAnnotationId;
+        const dimmed = ['POINTER', 'ERASER', 'BLUR'].includes(activeTool) && !isPointerWithSelection;
         secPanel.style.opacity = dimmed ? '0.3' : '1';
         secPanel.style.pointerEvents = dimmed ? 'none' : 'auto';
     }
@@ -550,7 +636,7 @@ function updateToolbarUI() {
     const strokeGroup = document.getElementById('annot-strokes');
     const styleGroup = document.getElementById('annot-stroke-styles-container');
     if (fontSizeGroup && strokeGroup) {
-        if (AnnotationState.currentActiveTool === 'TEXT') {
+        if (activeTool === 'TEXT' || activeTool === 'TEXT_CALLOUT') {
             fontSizeGroup.classList.remove('hidden');
             if (fontDivider) fontDivider.classList.remove('hidden');
         } else {
@@ -811,7 +897,129 @@ function drawAnnotation(ctx, annot) {
 
     } else if (annot.type === 'SHAPE') {
         drawShape(ctx, annot, sOpacity, fOpacity);
+    } else if (annot.type === 'BLUR') {
+        drawBlurNode(ctx, annot);
+    } else if (annot.type === 'STEP') {
+        drawStepNode(ctx, annot, sOpacity);
     }
+}
+
+let _annotCompositeBaseSource = null;
+
+function drawBlurNode(ctx, annot) {
+    const minX = Math.min(annot.x, annot.endX);
+    const minY = Math.min(annot.y, annot.endY);
+    const w = Math.abs(annot.endX - annot.x);
+    const h = Math.abs(annot.endY - annot.y);
+    if (w < 2 || h < 2) return;
+
+    const pixelSize = Math.max(6, annot.pixelSize || 12);
+    const baseEl = _annotCompositeBaseSource || document.querySelector('#viewer-content img, #viewer-content canvas');
+    const unscaledW = pdfRenderState.unscaledW || (baseEl ? (baseEl.naturalWidth || baseEl.width) : 0);
+    const unscaledH = pdfRenderState.unscaledH || (baseEl ? (baseEl.naturalHeight || baseEl.height) : 0);
+
+    let drawn = false;
+    if (baseEl && unscaledW > 0 && unscaledH > 0) {
+        try {
+            const isImg = baseEl.tagName === 'IMG';
+            const srcW = isImg ? baseEl.naturalWidth : baseEl.width;
+            const srcH = isImg ? baseEl.naturalHeight : baseEl.height;
+
+            if (srcW > 0 && srcH > 0) {
+                const rot = isImg ? 0 : (_annotCompositeBaseSource ? 0 : ((pdfRenderState.rotation || 0) % 360));
+                const tinyW = Math.max(1, Math.round(w / pixelSize));
+                const tinyH = Math.max(1, Math.round(h / pixelSize));
+                const tinyCanvas = document.createElement('canvas');
+                tinyCanvas.width = tinyW;
+                tinyCanvas.height = tinyH;
+                const tCtx = tinyCanvas.getContext('2d');
+                tCtx.imageSmoothingEnabled = true;
+
+                if (rot === 0) {
+                    const sx = (minX / unscaledW) * srcW;
+                    const sy = (minY / unscaledH) * srcH;
+                    const sw = (w / unscaledW) * srcW;
+                    const sh = (h / unscaledH) * srcH;
+                    tCtx.drawImage(baseEl, sx, sy, sw, sh, 0, 0, tinyW, tinyH);
+                } else {
+                    // Sample rotated PDF canvas by mapping box corners into rotated canvas space
+                    const isSwapped = rot % 180 !== 0;
+                    const rotW = isSwapped ? unscaledH : unscaledW;
+                    const rotH = isSwapped ? unscaledW : unscaledH;
+                    const p1 = mapPointFromUnrotated(minX, minY, rot, unscaledW, unscaledH);
+                    const p2 = mapPointFromUnrotated(minX + w, minY + h, rot, unscaledW, unscaledH);
+                    const rx1 = Math.min(p1.x, p2.x), rx2 = Math.max(p1.x, p2.x);
+                    const ry1 = Math.min(p1.y, p2.y), ry2 = Math.max(p1.y, p2.y);
+                    const sx = (rx1 / rotW) * srcW;
+                    const sy = (ry1 / rotH) * srcH;
+                    const sw = ((rx2 - rx1) / rotW) * srcW;
+                    const sh = ((ry2 - ry1) / rotH) * srcH;
+                    tCtx.save();
+                    tCtx.translate(tinyW / 2, tinyH / 2);
+                    tCtx.rotate((-rot * Math.PI) / 180);
+                    const drawW = isSwapped ? tinyH : tinyW;
+                    const drawH = isSwapped ? tinyW : tinyH;
+                    tCtx.drawImage(baseEl, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+                    tCtx.restore();
+                }
+
+                ctx.save();
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(tinyCanvas, 0, 0, tinyW, tinyH, minX, minY, w, h);
+                ctx.restore();
+                drawn = true;
+            }
+        } catch (err) {
+            // Fallback below if canvas is tainted
+        }
+    }
+
+    if (!drawn) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+        ctx.fillRect(minX, minY, w, h);
+        ctx.restore();
+    }
+
+    // Subtle dashed preview outline while actively drawing or selected
+    if ((currentAnnotation && currentAnnotation.id === annot.id) || AnnotationState.selectedAnnotationId === annot.id) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+        ctx.lineWidth = Math.max(1, 1.5 / (pdfRenderState.scale || 1));
+        ctx.setLineDash([4 / (pdfRenderState.scale || 1), 3 / (pdfRenderState.scale || 1)]);
+        ctx.strokeRect(minX, minY, w, h);
+        ctx.restore();
+    }
+}
+
+function drawStepNode(ctx, annot, sOpacity) {
+    const r = annot.radius || 14;
+    const fillCol = (annot.color && annot.color !== 'transparent') ? annot.color : '#EF4444';
+    ctx.save();
+    ctx.translate(annot.x, annot.y);
+    if (annot.rotation) {
+        ctx.rotate((annot.rotation * Math.PI) / 180);
+    }
+
+    // Outer white halo for contrast on dark screenshots
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+
+    // Main filled badge
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(fillCol, sOpacity);
+    ctx.fill();
+
+    // Centered bold number
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `bold ${Math.round(r * 1.15)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(annot.number || 1), 0, 0.5);
+    ctx.restore();
 }
 
 function drawShape(ctx, ann, sOpacity, fOpacity) {
@@ -961,12 +1169,15 @@ function getAnnotBounds(annot) {
         const w = (annot._width || 80);
         const h = (annot._height || annot.fontSize);
         return { x: annot.x - p, y: annot.y - p, w: w + p * 2, h: h + p * 2 };
-    } else if (annot.type === 'SHAPE') {
+    } else if (annot.type === 'SHAPE' || annot.type === 'BLUR') {
         const minX = Math.min(annot.x, annot.endX);
         const maxX = Math.max(annot.x, annot.endX);
         const minY = Math.min(annot.y, annot.endY);
         const maxY = Math.max(annot.y, annot.endY);
         return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    } else if (annot.type === 'STEP') {
+        const r = (annot.radius || 14) + 2;
+        return { x: annot.x - r, y: annot.y - r, w: r * 2, h: r * 2 };
     } else if ((annot.type === 'PATH' || annot.type === 'POLYLINE') && annot.points && annot.points.length > 0) {
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const p of annot.points) {
@@ -1278,6 +1489,15 @@ function isPointInAnnotation(annot, x, y, tolerance) {
             }
             if (annot.points.length === 1 && Math.hypot(annot.points[0].x - x, annot.points[0].y - y) < tolerance) return true;
         }
+    } else if (annot.type === 'BLUR') {
+        const minX = Math.min(annot.x, annot.endX);
+        const maxX = Math.max(annot.x, annot.endX);
+        const minY = Math.min(annot.y, annot.endY);
+        const maxY = Math.max(annot.y, annot.endY);
+        if (x >= minX - tolerance && x <= maxX + tolerance && y >= minY - tolerance && y <= maxY + tolerance) return true;
+    } else if (annot.type === 'STEP') {
+        const r = (annot.radius || 14) + Math.max(4, tolerance * 0.5);
+        if (Math.hypot(x - annot.x, y - annot.y) <= r) return true;
     }
     return false;
 }
@@ -1295,6 +1515,9 @@ function hitTestAnnotation(x, y) {
 // ─── 10. Pointer Event Handlers ───────────────────────────────────────────────
 
 function handlePointerDown(e) {
+    // Allow Space+Drag panning to pass through to viewer
+    if (window.isViewerSpacePanning) return;
+
     // If text editor is open, let it blur/commit naturally
     if (document.getElementById('annot-text-editor')) return;
 
@@ -1653,6 +1876,36 @@ function handlePointerDown(e) {
             enterTextEditMode(node);
         }
         return;
+    } else if (tool === 'BLUR') {
+        isDrawing = true;
+        currentAnnotation = {
+            id: 'annot_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+            type: 'BLUR',
+            x,
+            y,
+            endX: x,
+            endY: y,
+            pixelSize: 12
+        };
+        renderAnnotations();
+        drawCurrentAnnotationPreview();
+    } else if (tool === 'STEP') {
+        const stepNode = {
+            id: 'annot_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+            type: 'STEP',
+            x,
+            y,
+            number: getNextStepNumber(),
+            radius: 14,
+            color: (AnnotationState.currentStrokeColor && AnnotationState.currentStrokeColor !== 'transparent')
+                ? AnnotationState.currentStrokeColor : '#EF4444',
+            strokeOpacity: AnnotationState.currentStrokeOpacity,
+            rotation: (360 - (pdfRenderState.rotation || 0)) % 360
+        };
+        commitAnnotation(stepNode);
+        AnnotationState.selectedAnnotationId = stepNode.id;
+        updateToolbarUI();
+        renderAnnotations();
     } else if (tool === 'ERASER') {
         if (AnnotationState.currentEraserMode === 'PIXEL') {
             isDrawing = true;
@@ -1714,7 +1967,7 @@ function handlePointerMove(e) {
 
                 annot.leaderElbow.x = px;
                 annot.leaderElbow.y = py;
-            } else if (annot.type === 'SHAPE' && (annot.shapeType === 'RECTANGLE' || annot.shapeType === 'ELLIPSE')) {
+            } else if (annot.type === 'BLUR' || (annot.type === 'SHAPE' && (annot.shapeType === 'RECTANGLE' || annot.shapeType === 'ELLIPSE'))) {
                 // Determine absolute visual bounds from original interaction start
                 let minX = Math.min(originalResizeBounds.x, originalResizeBounds.endX);
                 let maxX = Math.max(originalResizeBounds.x, originalResizeBounds.endX);
@@ -1730,6 +1983,10 @@ function handlePointerMove(e) {
                 annot.y = minY;
                 annot.endX = maxX;
                 annot.endY = maxY;
+
+            } else if (annot.type === 'STEP') {
+                const dist = Math.hypot(x - annot.x, y - annot.y);
+                annot.radius = Math.max(8, Math.min(48, dist / Math.SQRT2));
 
             } else if (annot.type === 'TEXT') {
                 const r = originalResizeBounds;
@@ -1826,12 +2083,15 @@ function handlePointerMove(e) {
                     annot.leaderElbow.x += dx;
                     annot.leaderElbow.y += dy;
                 }
-            } else if (annot.type === 'SHAPE') {
+            } else if (annot.type === 'SHAPE' || annot.type === 'BLUR') {
                 const dx = x - dragOffset.x - annot.x;
                 const dy = y - dragOffset.y - annot.y;
                 annot.x += dx; annot.y += dy;
                 annot.endX += dx; annot.endY += dy;
                 dragOffset = { x: x - annot.x, y: y - annot.y };
+            } else if (annot.type === 'STEP') {
+                annot.x = x - dragOffset.x;
+                annot.y = y - dragOffset.y;
             } else if (annot.type === 'PATH' || annot.type === 'POLYLINE') {
                 const dx = x - dragOffset.x - annot.x;
                 const dy = y - dragOffset.y - annot.y;
@@ -1972,6 +2232,9 @@ function handlePointerMove(e) {
 
     if (currentAnnotation && currentAnnotation.type === 'PATH') {
         currentAnnotation.addPoint(x, y);
+    } else if (currentAnnotation && currentAnnotation.type === 'BLUR') {
+        currentAnnotation.endX = x;
+        currentAnnotation.endY = y;
     } else if (currentAnnotation && currentAnnotation.type === 'SHAPE') {
         let px = x, py = y;
         if (e.shiftKey) {
@@ -2024,7 +2287,13 @@ function handlePointerUp(e) {
     isDrawing = false;
 
     if (currentAnnotation) {
-        if (currentAnnotation.type === 'PATH' && currentAnnotation.points.length < 2) {
+        if (currentAnnotation.type === 'BLUR') {
+            if (Math.abs(currentAnnotation.endX - currentAnnotation.x) < 4 || Math.abs(currentAnnotation.endY - currentAnnotation.y) < 4) {
+                currentAnnotation = null;
+                renderAnnotations();
+                return;
+            }
+        } else if (currentAnnotation.type === 'PATH' && currentAnnotation.points.length < 2) {
             const { x, y } = getPdfCoordinates(e);
             currentAnnotation.addPoint(x + 0.1, y + 0.1);
         } else if (currentAnnotation.type === 'PATH' && currentAnnotation.points.length > 2) {
@@ -2503,7 +2772,48 @@ if (annotToolbar) {
     }, { passive: true });
 }
 
+function renderAnnotationsOntoCanvas(targetCtx, targetW, targetH, scale, rotation, unrotatedBaseSource) {
+    const active = getActiveAnnotations();
+    if (!active || active.length === 0) return;
+
+    // Render annotations on an isolated layer so pixel-eraser (destination-out) only erases annotations
+    const layer = document.createElement('canvas');
+    layer.width = targetW;
+    layer.height = targetH;
+    const layerCtx = layer.getContext('2d');
+
+    const savedCanvas = annotCanvas;
+    const savedCtx = annotCtx;
+    const savedRot = pdfRenderState.rotation;
+    const savedScale = pdfRenderState.scale;
+    const savedSel = AnnotationState.selectedAnnotationId;
+    const savedCur = currentAnnotation;
+    const savedBase = _annotCompositeBaseSource;
+
+    try {
+        annotCanvas = layer;
+        annotCtx = layerCtx;
+        pdfRenderState.rotation = rotation;
+        pdfRenderState.scale = scale;
+        AnnotationState.selectedAnnotationId = null;
+        currentAnnotation = null;
+        _annotCompositeBaseSource = unrotatedBaseSource || null;
+
+        renderAnnotations();
+        targetCtx.drawImage(layer, 0, 0);
+    } finally {
+        annotCanvas = savedCanvas;
+        annotCtx = savedCtx;
+        pdfRenderState.rotation = savedRot;
+        pdfRenderState.scale = savedScale;
+        AnnotationState.selectedAnnotationId = savedSel;
+        currentAnnotation = savedCur;
+        _annotCompositeBaseSource = savedBase;
+    }
+}
+
 window.getAnnotationImageDataUrl = getAnnotationImageDataUrl;
+window.renderAnnotationsOntoCanvas = renderAnnotationsOntoCanvas;
 window.getActiveAnnotations = getActiveAnnotations;
 
 // ─── 15. Global Exports ───────────────────────────────────────────────────────
@@ -2523,6 +2833,10 @@ window.annotUndo = annotUndo;
 window.annotRedo = annotRedo;
 window.annotClearAll = annotClearAll;
 window.annotDeleteSelected = annotDeleteSelected;
+window.annotDuplicateSelected = annotDuplicateSelected;
+window.annotNudgeSelected = annotNudgeSelected;
 window.annotExport = annotExport;
 window.finishPolyline = finishPolyline;
+window.updateToolbarUI = updateToolbarUI;
+window.renderAnnotations = renderAnnotations;
 window.AnnotationState = AnnotationState;

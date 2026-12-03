@@ -232,3 +232,30 @@ body {
 .report-icon-err {
     color: #ef4444;
 }
+
+/* Toast Notifications */
+#app-toast {
+    transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+#app-toast.toast-hidden {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+    pointer-events: none;
+}
+
+#app-toast.toast-visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+}
+
+/* Quick Color Swatches on Annotation Toolbar */
+.annot-quick-swatch {
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.annot-quick-swatch.active-swatch {
+    box-shadow: 0 0 0 2px var(--bg-secondary), 0 0 0 4px var(--accent);
+    transform: scale(1.1);
+}

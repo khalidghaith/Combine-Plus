@@ -1,5 +1,7 @@
 // --- ELECTRON DETECTION & IPC HOOKS (GLOBAL) ---
 let ipcRenderer = null;
+let electronClipboard = null;
+let electronNativeImage = null;
 let isElectron = false;
 let appVersion = 'Dev Build'; // Fallback
 let pendingFiles = [];
@@ -11,6 +13,8 @@ try {
     if (typeof require !== 'undefined') {
         const electron = require('electron');
         ipcRenderer = electron.ipcRenderer;
+        electronClipboard = electron.clipboard;
+        electronNativeImage = electron.nativeImage;
         fs = require('fs');
         path = require('path');
         os = require('os');
@@ -33,7 +37,7 @@ try {
 document.addEventListener('DOMContentLoaded', () => {
     // --- PERSISTENCE & INITIAL STATE ---
     const savedSettings = localStorage.getItem('combine-app-settings');
-    const initialSettings = savedSettings ? JSON.parse(savedSettings) : { theme: 'light', view: 'grid', resizeToFit: false, gridCols: 3, keepExpanded: false };
+    const initialSettings = savedSettings ? JSON.parse(savedSettings) : { theme: 'light', view: 'grid', resizeToFit: false, gridCols: 3, keepExpanded: false, autoAnnotatePaste: false };
     let activeDrag = null; // Central state for all drag operations: { type: 'internal' | 'external' }
 
     let state = {
@@ -42,6 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
         resizeToFit: initialSettings.resizeToFit,
         gridCols: initialSettings.gridCols || 3,
         keepExpanded: initialSettings.keepExpanded || false,
+        autoAnnotatePaste: initialSettings.autoAnnotatePaste || false,
         expandedContainerId: null,
         selected: new Set(),
         lastSelectedId: null,
@@ -70,6 +75,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.className = `theme-${state.theme}`;
     document.getElementById('app-window').className = `theme-${state.theme} relative`;
     document.getElementById('theme-icon').className = state.theme === 'light' ? 'fas fa-moon text-xs' : 'fas fa-sun text-xs';
+    const autoAnnotChk = document.getElementById('auto-annotate-paste-chk');
+    if (autoAnnotChk) autoAnnotChk.checked = !!state.autoAnnotatePaste;
 
     // PDF Caching for Thumbnails
     let pdfDocCache = {};
@@ -340,26 +347,123 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- EVENT LISTENERS ---
     dom.fileInput.addEventListener('change', handleBrowserFileSelect);
+    window.isViewerSpacePanning = false;
+
+    document.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' && window.isViewerSpacePanning) {
+            window.isViewerSpacePanning = false;
+            if (typeof window.updateToolbarUI === 'function') window.updateToolbarUI();
+            if (state.viewer.isOpen) {
+                state.viewer.isDragging = false;
+                updateViewerCursor();
+            }
+        }
+    });
+
     document.addEventListener('keydown', (e) => {
         if (state.viewer.isOpen) {
-            if (e.key === 'Escape') closeViewer();
-            if (e.key === 'ArrowLeft') viewerPrevPage();
-            if (e.key === 'ArrowRight') viewerNextPage();
-            if (e.key === '+' || (e.ctrlKey && e.key === '=')) { e.preventDefault(); viewerZoomIn(); }
-            if (e.key === '-' || (e.ctrlKey && e.key === '-')) { e.preventDefault(); viewerZoomOut(); }
-            if (e.key.toLowerCase() === 'w') { e.preventDefault(); viewerFitToWidth(); }
-            if (e.key.toLowerCase() === 'f') { e.preventDefault(); viewerFitPage(); }
-            if ((e.key === '0' || e.key === 'Numpad0') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setViewerScale(1.0); }
+            const isTyping = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable);
+            if (isTyping) return;
 
-            // Delete annotation if selected
-            if ((e.key === 'Delete' || e.key === 'Backspace')) {
-                if (window.annotDeleteSelected) window.annotDeleteSelected();
+            // Space+Drag Panning while annotating
+            if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                if (!window.isViewerSpacePanning) {
+                    window.isViewerSpacePanning = true;
+                    const ac = document.getElementById('annot-canvas');
+                    if (ac) ac.style.pointerEvents = 'none';
+                    dom.viewerViewport.style.cursor = 'grab';
+                }
+                return;
+            }
+
+            // Layered Escape: deselect -> switch to Pointer -> exit annotation mode -> close viewer
+            if (e.key === 'Escape') {
+                const inAnnot = typeof window.getIsAnnotationMode === 'function' && window.getIsAnnotationMode();
+                if (inAnnot && typeof AnnotationState !== 'undefined') {
+                    if (AnnotationState.selectedAnnotationId) {
+                        AnnotationState.selectedAnnotationId = null;
+                        if (typeof window.updateToolbarUI === 'function') window.updateToolbarUI();
+                        if (typeof window.renderAnnotations === 'function') window.renderAnnotations();
+                        return;
+                    }
+                    if (AnnotationState.currentActiveTool !== 'POINTER') {
+                        if (typeof window.setActiveTool === 'function') window.setActiveTool('POINTER');
+                        return;
+                    }
+                    if (typeof window.toggleAnnotationMode === 'function') window.toggleAnnotationMode(false);
+                    return;
+                }
+                closeViewer();
+                return;
+            }
+
+            // Copy Annotated Image (Ctrl+C / Cmd+C)
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+                e.preventDefault();
+                if (typeof window.copyAnnotatedImage === 'function') window.copyAnnotatedImage();
+                return;
+            }
+
+            // Duplicate selected annotation (Ctrl+D / Cmd+D)
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                if (typeof AnnotationState !== 'undefined' && AnnotationState.selectedAnnotationId && typeof window.annotDuplicateSelected === 'function') {
+                    e.preventDefault();
+                    window.annotDuplicateSelected();
+                    return;
+                }
             }
 
             // Undo / Redo for Annotations
             if ((e.ctrlKey || e.metaKey)) {
                 if (e.key.toLowerCase() === 'z') { e.preventDefault(); if (window.annotUndo) window.annotUndo(); return; }
                 if (e.key.toLowerCase() === 'y') { e.preventDefault(); if (window.annotRedo) window.annotRedo(); return; }
+            }
+
+            // Delete annotation if selected
+            if ((e.key === 'Delete' || e.key === 'Backspace')) {
+                if (window.annotDeleteSelected) window.annotDeleteSelected();
+                return;
+            }
+
+            // Nudge selected annotation with Arrow keys, otherwise switch pages
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                if (typeof AnnotationState !== 'undefined' && AnnotationState.selectedAnnotationId && typeof window.annotNudgeSelected === 'function') {
+                    e.preventDefault();
+                    const step = e.shiftKey ? 10 : 1;
+                    const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
+                    const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
+                    window.annotNudgeSelected(dx, dy);
+                    return;
+                }
+                if (e.key === 'ArrowLeft') viewerPrevPage();
+                if (e.key === 'ArrowRight') viewerNextPage();
+                return;
+            }
+
+            if (e.key === '+' || (e.ctrlKey && e.key === '=')) { e.preventDefault(); viewerZoomIn(); return; }
+            if (e.key === '-' || (e.ctrlKey && e.key === '-')) { e.preventDefault(); viewerZoomOut(); return; }
+            if ((e.key === '0' || e.key === 'Numpad0') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setViewerScale(1.0); return; }
+
+            // Single-key tool shortcuts in annotation mode (no modifiers)
+            if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+                const k = e.key.toLowerCase();
+                const inAnnot = typeof window.getIsAnnotationMode === 'function' && window.getIsAnnotationMode();
+                if (inAnnot) {
+                    if (k === 'v' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('POINTER'); return; }
+                    if (k === 'p' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('PEN'); return; }
+                    if (k === 'h' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('HIGHLIGHTER'); return; }
+                    if (k === 'a' && window.setShapeType) { e.preventDefault(); window.setShapeType('ARROW'); return; }
+                    if (k === 'r' && window.setShapeType) { e.preventDefault(); window.setShapeType('RECTANGLE'); return; }
+                    if (k === 'o' && window.setShapeType) { e.preventDefault(); window.setShapeType('ELLIPSE'); return; }
+                    if (k === 't' && window.setTextType) { e.preventDefault(); window.setTextType('TEXT'); return; }
+                    if (k === 'c' && window.setTextType) { e.preventDefault(); window.setTextType('TEXT_CALLOUT'); return; }
+                    if (k === 'b' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('BLUR'); return; }
+                    if (k === 'n' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('STEP'); return; }
+                    if (k === 'e' && window.setActiveTool) { e.preventDefault(); window.setActiveTool('ERASER'); return; }
+                }
+                if (k === 'w') { e.preventDefault(); viewerFitToWidth(); return; }
+                if (k === 'f') { e.preventDefault(); viewerFitPage(); return; }
             }
             return; // Block other shortcuts when viewer is open
         }
@@ -486,6 +590,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.clipboardData && e.clipboardData.files.length > 0) {
             e.preventDefault();
             const files = Array.from(e.clipboardData.files);
+            const prevCount = state.items.length;
+            let pastedRawScreenshot = false;
+
+            const makeScreenshotName = (ext) => {
+                const now = new Date();
+                const pad = n => String(n).padStart(2, '0');
+                const base = `Screenshot_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+                let candidate = `${base}.${ext}`;
+                let counter = 2;
+                while (state.items.some(it => it.name === candidate)) {
+                    candidate = `${base}_${counter++}.${ext}`;
+                }
+                return candidate;
+            };
 
             if (isElectron) {
                 const inputs = [];
@@ -495,17 +613,36 @@ document.addEventListener('DOMContentLoaded', () => {
                     } else {
                         try {
                             const buffer = Buffer.from(await f.arrayBuffer());
-                            const ext = f.type ? f.type.split('/')[1] : 'png';
-                            const tempPath = path.join(os.tmpdir(), `pasted_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.${ext}`);
+                            const ext = (f.type && f.type.includes('/')) ? f.type.split('/')[1] : 'png';
+                            const friendlyName = makeScreenshotName(ext);
+                            const tempPath = path.join(os.tmpdir(), friendlyName);
                             fs.writeFileSync(tempPath, buffer);
                             inputs.push(tempPath);
+                            pastedRawScreenshot = true;
                         } catch (err) { console.error("Paste error:", err); }
                     }
                 }
-                if (inputs.length > 0) processFiles(inputs, 'electron');
+                if (inputs.length > 0) await processFiles(inputs, 'electron');
             } else {
                 const valid = files.filter(f => !state.items.some(item => item.name === f.name));
-                if (valid.length > 0) processFiles(valid, 'browser');
+                if (valid.some(f => !f.name || f.name === 'image.png')) pastedRawScreenshot = true;
+                if (valid.length > 0) await processFiles(valid, 'browser');
+            }
+
+            if (pastedRawScreenshot && state.items.length > prevCount) {
+                const newestItem = state.items[state.items.length - 1];
+                const newestPageId = newestItem && newestItem.pages && newestItem.pages[0] ? newestItem.pages[0].id : null;
+                if (newestPageId) {
+                    if (state.autoAnnotatePaste) {
+                        await openViewer(newestPageId);
+                        if (window.toggleAnnotationMode) window.toggleAnnotationMode(true);
+                    } else {
+                        showToast('Screenshot added', 'Annotate', async () => {
+                            await openViewer(newestPageId);
+                            if (window.toggleAnnotationMode) window.toggleAnnotationMode(true);
+                        }, 5000);
+                    }
+                }
             }
         }
     });
@@ -650,7 +787,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- PERSISTENCE FUNCTIONS ---
     function persistSettings() {
         localStorage.setItem('combine-app-settings', JSON.stringify({
-            theme: state.theme, view: state.view, resizeToFit: state.resizeToFit, gridCols: state.gridCols, keepExpanded: state.keepExpanded
+            theme: state.theme, view: state.view, resizeToFit: state.resizeToFit, gridCols: state.gridCols, keepExpanded: state.keepExpanded, autoAnnotatePaste: state.autoAnnotatePaste
         }));
     }
 
@@ -663,6 +800,47 @@ document.addEventListener('DOMContentLoaded', () => {
         state.keepExpanded = document.getElementById('keep-expanded-chk').checked;
         persistSettings();
     }
+
+    window.toggleAutoAnnotatePaste = function () {
+        const chk = document.getElementById('auto-annotate-paste-chk');
+        state.autoAnnotatePaste = chk ? chk.checked : false;
+        persistSettings();
+    }
+
+    let _toastTimer = null;
+    function showToast(message, actionLabel = null, actionCallback = null, duration = 2600) {
+        const toast = document.getElementById('app-toast');
+        const msgEl = document.getElementById('app-toast-msg');
+        const actEl = document.getElementById('app-toast-action');
+        if (!toast || !msgEl) return;
+
+        if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
+        msgEl.textContent = message;
+
+        if (actEl) {
+            if (actionLabel && typeof actionCallback === 'function') {
+                actEl.textContent = actionLabel;
+                actEl.classList.remove('hidden');
+                actEl.onclick = () => {
+                    toast.classList.remove('toast-visible');
+                    toast.classList.add('toast-hidden');
+                    actionCallback();
+                };
+            } else {
+                actEl.classList.add('hidden');
+                actEl.onclick = null;
+            }
+        }
+
+        toast.classList.remove('toast-hidden');
+        toast.classList.add('toast-visible');
+
+        _toastTimer = setTimeout(() => {
+            toast.classList.remove('toast-visible');
+            toast.classList.add('toast-hidden');
+        }, duration);
+    }
+    window.showToast = showToast;
 
     // --- HISTORY MANAGEMENT ---
     function getSnapshot() {
@@ -1393,6 +1571,130 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 200);
     }
 
+    async function exportAnnotatedPageDataUrl() {
+        if (!state.viewer.isOpen) return null;
+
+        // Commit any active text edit before compositing
+        const textEditor = document.getElementById('annot-text-editor');
+        if (textEditor) textEditor.blur();
+
+        const outCanvas = document.createElement('canvas');
+        const outCtx = outCanvas.getContext('2d');
+        let exportScale = 1.0;
+        let exportRot = 0;
+        let unrotatedSource = null;
+
+        if (viewerPage) {
+            exportRot = ((viewerPage.rotate || 0) + (state.viewer.rotation || 0)) % 360;
+            const MAX_DIM = 8192;
+            const unscaledVP = viewerPage.getViewport({ scale: 1.0, rotation: exportRot });
+            const maxSafeScale = Math.min(MAX_DIM / unscaledVP.width, MAX_DIM / unscaledVP.height);
+            exportScale = Math.min(2.0, maxSafeScale);
+            const vp = viewerPage.getViewport({ scale: exportScale, rotation: exportRot });
+
+            outCanvas.width = Math.round(vp.width);
+            outCanvas.height = Math.round(vp.height);
+            outCtx.fillStyle = '#FFFFFF';
+            outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+            await viewerPage.render({ canvasContext: outCtx, viewport: vp }).promise;
+
+            const hasBlur = typeof window.getActiveAnnotations === 'function' &&
+                window.getActiveAnnotations().some(a => a.type === 'BLUR');
+            if (hasBlur) {
+                const baseVP = viewerPage.getViewport({ scale: exportScale, rotation: 0 });
+                const baseCanvas = document.createElement('canvas');
+                baseCanvas.width = Math.round(baseVP.width);
+                baseCanvas.height = Math.round(baseVP.height);
+                const baseCtx = baseCanvas.getContext('2d');
+                baseCtx.fillStyle = '#FFFFFF';
+                baseCtx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+                await viewerPage.render({ canvasContext: baseCtx, viewport: baseVP }).promise;
+                unrotatedSource = baseCanvas;
+            }
+        } else {
+            const img = dom.viewerContent.querySelector('img');
+            if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+
+            exportRot = (state.viewer.rotation || 0) % 360;
+            const isSwapped = exportRot % 180 !== 0;
+            const natW = img.naturalWidth;
+            const natH = img.naturalHeight;
+            outCanvas.width = isSwapped ? natH : natW;
+            outCanvas.height = isSwapped ? natW : natH;
+
+            outCtx.save();
+            outCtx.translate(outCanvas.width / 2, outCanvas.height / 2);
+            outCtx.rotate((exportRot * Math.PI) / 180);
+            outCtx.drawImage(img, -natW / 2, -natH / 2, natW, natH);
+            outCtx.restore();
+
+            exportScale = viewerBaseDims.w > 0 ? (natW / viewerBaseDims.w) : 1.0;
+            unrotatedSource = img;
+        }
+
+        if (typeof window.renderAnnotationsOntoCanvas === 'function') {
+            window.renderAnnotationsOntoCanvas(outCtx, outCanvas.width, outCanvas.height, exportScale, exportRot, unrotatedSource);
+        }
+
+        return outCanvas.toDataURL('image/png');
+    }
+
+    window.copyAnnotatedImage = async function () {
+        try {
+            const dataUrl = await exportAnnotatedPageDataUrl();
+            if (!dataUrl) {
+                showToast('Nothing to copy');
+                return;
+            }
+            if (isElectron && electronClipboard && electronNativeImage) {
+                const img = electronNativeImage.createFromDataURL(dataUrl);
+                electronClipboard.writeImage(img);
+                showToast('Copied annotated image to clipboard');
+            } else if (navigator.clipboard && window.ClipboardItem) {
+                const res = await fetch(dataUrl);
+                const blob = await res.blob();
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                showToast('Copied annotated image to clipboard');
+            } else {
+                showToast('Clipboard image copy not supported in this browser');
+            }
+        } catch (err) {
+            console.error('Copy annotated image error:', err);
+            showToast('Failed to copy image');
+        }
+    };
+
+    window.saveAnnotatedImage = async function () {
+        try {
+            const dataUrl = await exportAnnotatedPageDataUrl();
+            if (!dataUrl) {
+                showToast('Nothing to save');
+                return;
+            }
+            const pageObj = findPageObject(state.viewer.pageId);
+            const rawName = (pageObj && pageObj.name) ? pageObj.name.replace(/\.[^.]+$/, '') : 'annotated_screenshot';
+            const defaultName = `${rawName}_annotated.png`;
+
+            if (isElectron && ipcRenderer && fs) {
+                const result = await ipcRenderer.invoke('save-image-dialog', { defaultName });
+                if (result.canceled || !result.filePath) return;
+                const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
+                fs.writeFileSync(result.filePath, Buffer.from(base64Data, 'base64'));
+                showToast(`Saved ${path.basename(result.filePath)}`);
+            } else {
+                const a = document.createElement('a');
+                a.href = dataUrl;
+                a.download = defaultName;
+                a.click();
+                showToast(`Saved ${defaultName}`);
+            }
+        } catch (err) {
+            console.error('Save annotated image error:', err);
+            showToast('Failed to save PNG');
+        }
+    };
+
     window.viewerZoomIn = function () {
         let newScale = state.viewer.scale * 1.25;
         if (newScale > 64.0) newScale = 64.0; // Max 6400%
@@ -1609,12 +1911,23 @@ document.addEventListener('DOMContentLoaded', () => {
         btnFitPage.title = "Fit Page (F)";
         toolbar.appendChild(btnFitPage);
 
+        const btnCopy = document.createElement('button');
+        btnCopy.id = 'btn-viewer-copy';
+        btnCopy.className = "w-8 h-8 rounded-full hover:bg-[var(--hover-bg)] flex items-center justify-center transition-colors text-[var(--text-sub)] ml-1";
+        btnCopy.innerHTML = '<i class="fas fa-copy text-xs"></i>';
+        btnCopy.title = "Copy Annotated Image (Ctrl+C)";
+        btnCopy.onclick = () => {
+            if (window.copyAnnotatedImage) window.copyAnnotatedImage();
+        };
+        toolbar.appendChild(btnCopy);
+
         const btnAnnotate = document.createElement('button');
-        btnAnnotate.className = "w-8 h-8 rounded-full hover:bg-blue-50 hover:text-blue-500 flex items-center justify-center transition-colors text-[var(--text-sub)] ml-2";
-        btnAnnotate.innerHTML = '<i class="fas fa-paint-brush"></i>';
-        btnAnnotate.title = "Annotate";
+        btnAnnotate.id = 'btn-viewer-annotate';
+        btnAnnotate.className = "w-8 h-8 rounded-full hover:bg-[var(--hover-bg)] flex items-center justify-center transition-colors text-[var(--text-sub)] ml-1";
+        btnAnnotate.innerHTML = '<i class="fas fa-paint-brush text-xs"></i>';
+        btnAnnotate.title = "Toggle Annotate Mode";
         btnAnnotate.onclick = () => {
-            if (window.toggleAnnotationMode) window.toggleAnnotationMode(true);
+            if (window.toggleAnnotationMode) window.toggleAnnotationMode();
         };
         toolbar.appendChild(btnAnnotate);
 
@@ -1864,12 +2177,12 @@ document.addEventListener('DOMContentLoaded', () => {
     dom.viewerViewport.addEventListener('mousedown', (e) => {
         if (!state.viewer.isOpen) return;
 
-        // Let the annotation canvas handle events if a drawing tool is active
-        if (typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
+        // Let the annotation canvas handle events if a drawing tool is active (unless Space-panning)
+        if (!window.isViewerSpacePanning && typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
 
         e.preventDefault();
 
-        if (state.viewer.tool === 'pan') {
+        if (state.viewer.tool === 'pan' || window.isViewerSpacePanning) {
             state.viewer.isDragging = true;
             state.viewer.startX = e.clientX;
             state.viewer.startY = e.clientY;
@@ -1887,7 +2200,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     dom.viewerViewport.addEventListener('mouseleave', () => {
-        if (typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
+        if (!window.isViewerSpacePanning && typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
         if (state.viewer.isDragging) {
             state.viewer.isDragging = false;
             updateViewerCursor();
@@ -1899,10 +2212,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     dom.viewerViewport.addEventListener('mouseup', () => {
-        if (typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
+        if (!window.isViewerSpacePanning && typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
         if (state.viewer.isDragging) {
             state.viewer.isDragging = false;
-            updateViewerCursor();
+            if (window.isViewerSpacePanning) dom.viewerViewport.style.cursor = 'grab';
+            else updateViewerCursor();
         }
         if (state.viewer.selection) {
             // Commit Zoom
@@ -1949,7 +2263,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     dom.viewerViewport.addEventListener('mousemove', (e) => {
-        if (typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
+        if (!window.isViewerSpacePanning && typeof AnnotationState !== 'undefined' && AnnotationState.currentActiveTool !== 'POINTER') return;
         if (state.viewer.isDragging) {
             e.preventDefault();
             dom.viewerViewport.style.cursor = 'grabbing';
@@ -2358,10 +2672,16 @@ document.addEventListener('DOMContentLoaded', () => {
             thumbContent = `<div class="transition-transform duration-300"><i class="fas ${icon} ${isTopLevel ? 'text-4xl' : 'text-2xl'} opacity-40 text-gray-500"></i></div>`;
         }
 
+        const hasAnnotations = page.annotationData && page.annotationData.nodes && page.annotationData.nodes.length > 0;
+        const annotBadge = hasAnnotations
+            ? `<div title="Annotated (${page.annotationData.nodes.length})" class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--accent)] text-white shadow flex items-center justify-center z-10 pointer-events-none"><i class="fas fa-pen-nib text-[9px]"></i></div>`
+            : '';
+
         el.innerHTML = `
             <!-- The thumbnail container is now flex-1 to fill space left by the footer -->
             <div class="flex-1 w-full ${page.originalThumbBg || 'bg-gray-100'} rounded-md flex items-center justify-center overflow-hidden relative min-h-0">
                 ${thumbContent}
+                ${annotBadge}
             </div>
             <div class="flex items-center gap-2 mt-auto">
                 ${colorDot}
@@ -2447,7 +2767,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             `;
 
-            header.innerHTML = `${chevron}${thumbContent}<div class="flex-1 font-medium text-sm text-[var(--text-sub)] min-w-0 truncate item-name">${item.name}</div>${actionsContainer}`;
+            const itemHasAnnotations = item.pages && item.pages.some(p => p.annotationData && p.annotationData.nodes && p.annotationData.nodes.length > 0);
+            const listAnnotBadge = itemHasAnnotations
+                ? `<span title="Annotated" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--accent)] text-white shrink-0"><i class="fas fa-pen-nib text-[8px]"></i></span>`
+                : '';
+
+            header.innerHTML = `${chevron}${thumbContent}<div class="flex-1 font-medium text-sm text-[var(--text-sub)] min-w-0 truncate item-name">${item.name}</div>${listAnnotBadge}${actionsContainer}`;
             header.onclick = (e) => handleItemClick(e, headerId);
             // Add double click to open viewer (if it's a single page item)
             if (!item.isMultiPage && item.pages.length === 1) {
@@ -2471,8 +2796,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (page.originalFileId && page.originalFileId !== item.id) {
                         childRevert = `<button onclick="revertPage('${page.id}', event)" title="Revert" class="w-6 h-6 rounded-full hover:bg-black/10 flex items-center justify-center text-[var(--text-sub)]"><i class="fas fa-reply text-xs"></i></button>`;
                     }
+                    const childAnnotBadge = (page.annotationData && page.annotationData.nodes && page.annotationData.nodes.length > 0)
+                        ? `<span title="Annotated" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--accent)] text-white shrink-0"><i class="fas fa-pen-nib text-[8px]"></i></span>`
+                        : '';
                     const childRotText = `<span class="text-[10px] text-[var(--text-sub)] font-mono ml-1">${page.rot}°</span>`;
-                    row.innerHTML = `<div class="w-2 h-2 rounded-full ${page.originalColor || item.color}"></div><span class="text-sm text-[var(--text-sub)] flex-1 truncate item-name">${page.name}</span><div class="flex items-center gap-2" ondblclick="event.stopPropagation()">${childRevert}<button onclick="duplicateItem('${page.id}', event)" title="Duplicate" class="w-6 h-6 rounded-full hover:bg-black/10 flex items-center justify-center text-[var(--text-sub)]"><i class="fas fa-clone text-xs"></i></button>${childRotText}<button onclick="rotatePage('${page.id}', event)" title="Rotate 90°" class="w-6 h-6 rounded-full hover:bg-black/10 flex items-center justify-center text-[var(--text-sub)]"><i class="fas fa-redo-alt text-xs"></i></button></div>`;
+                    row.innerHTML = `<div class="w-2 h-2 rounded-full ${page.originalColor || item.color}"></div><span class="text-sm text-[var(--text-sub)] flex-1 truncate item-name">${page.name}</span>${childAnnotBadge}<div class="flex items-center gap-2" ondblclick="event.stopPropagation()">${childRevert}<button onclick="duplicateItem('${page.id}', event)" title="Duplicate" class="w-6 h-6 rounded-full hover:bg-black/10 flex items-center justify-center text-[var(--text-sub)]"><i class="fas fa-clone text-xs"></i></button>${childRotText}<button onclick="rotatePage('${page.id}', event)" title="Rotate 90°" class="w-6 h-6 rounded-full hover:bg-black/10 flex items-center justify-center text-[var(--text-sub)]"><i class="fas fa-redo-alt text-xs"></i></button></div>`;
                     row.onclick = (e) => { e.stopPropagation(); handleItemClick(e, page.id); };
                     // Add double click to open viewer
                     row.ondblclick = (e) => { e.stopPropagation(); openViewer(page.id); };

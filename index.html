@@ -114,11 +114,16 @@
                     <input type="text" id="meta-author"
                         class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm">
                 </div>
-                <div class="pt-2 border-t border-[var(--border)]">
+                <div class="pt-2 border-t border-[var(--border)] space-y-2">
                     <label class="flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" id="keep-expanded-chk" onchange="toggleKeepExpanded()"
                             class="rounded text-teal-500">
                         <span class="text-sm">Keep folders expanded</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="auto-annotate-paste-chk" onchange="toggleAutoAnnotatePaste()"
+                            class="rounded text-orange-500">
+                        <span class="text-sm">Auto-open pasted screenshots in Annotate mode</span>
                     </label>
                 </div>
             </div>
@@ -499,18 +504,69 @@
             <div class="flex items-center gap-1 shrink-0">
                 <button id="tool-pointer" onclick="setActiveTool('POINTER')"
                     class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors bg-[var(--hover-bg)] text-[var(--accent)] annot-tool-btn"
-                    title="Pointer Tool"><i class="fas fa-mouse-pointer text-sm pointer-events-none"></i></button>
+                    title="Pointer Tool (V)"><i class="fas fa-mouse-pointer text-sm pointer-events-none"></i></button>
                 <button id="tool-pen" onclick="setActiveTool('PEN')"
                     class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
-                    title="Pen Tool"><i class="fas fa-pen text-sm pointer-events-none"></i></button>
+                    title="Pen Tool (P)"><i class="fas fa-pen text-sm pointer-events-none"></i></button>
                 <button id="tool-highlighter" onclick="setActiveTool('HIGHLIGHTER')"
                     class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
-                    title="Highlighter Tool"><i class="fas fa-marker text-sm pointer-events-none"></i></button>
+                    title="Highlighter Tool (H)"><i class="fas fa-marker text-sm pointer-events-none"></i></button>
+
+                <button id="tool-arrow" onclick="setShapeType('ARROW')"
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                    title="Arrow Tool (A)"><i class="fas fa-arrow-up text-sm transform rotate-45 pointer-events-none"></i></button>
+                <button id="tool-rect" onclick="setShapeType('RECTANGLE')"
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                    title="Rectangle Tool (R)"><i class="far fa-square text-sm pointer-events-none"></i></button>
+
+                <div class="relative" id="annot-shapes-container">
+                    <button id="tool-shapes" onclick="toggleShapesFlyout(event); setActiveTool('SHAPES')"
+                        class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                        title="More Shapes (O)"><i class="fas fa-shapes text-sm pointer-events-none"></i></button>
+                    <!-- Shapes Flyout -->
+                    <div id="annot-shapes-flyout"
+                        class="fixed -translate-x-1/2 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-lg p-1 hidden w-32 z-[400]">
+                        <button onclick="setShapeType('LINE')"
+                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
+                                class="fas fa-slash w-4 opacity-50 text-center"></i> Line</button>
+                        <button onclick="setShapeType('POLYLINE')"
+                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
+                                class="fas fa-draw-polygon w-4 opacity-50 text-center"></i> Polyline</button>
+                        <button onclick="setShapeType('ELLIPSE')"
+                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
+                                class="far fa-circle w-4 opacity-50 text-center"></i> Ellipse</button>
+                    </div>
+                </div>
+
+                <div class="relative" id="annot-text-container">
+                    <button id="tool-text"
+                        onclick="toggleTextFlyout(event); setActiveTool(AnnotationState.currentTextType)"
+                        class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                        title="Text / Callout (T / C)"><i class="fas fa-font text-sm pointer-events-none"></i></button>
+                    <!-- Text Flyout -->
+                    <div id="annot-text-flyout"
+                        class="fixed -translate-x-1/2 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-lg p-1 hidden w-36 z-[400]">
+                        <button onclick="setTextType('TEXT')"
+                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
+                                class="fas fa-font w-4 opacity-50 text-center"></i> Text Box (T)</button>
+                        <button onclick="setTextType('TEXT_CALLOUT')"
+                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
+                                class="fas fa-comment-dots w-4 opacity-50 text-center"></i> Callout (C)</button>
+                    </div>
+                </div>
+
+                <button id="tool-step" onclick="setActiveTool('STEP')"
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                    title="Numbered Step Stamp (N)"><i class="fas fa-list-ol text-sm pointer-events-none"></i></button>
+
+                <button id="tool-blur" onclick="setActiveTool('BLUR')"
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
+                    title="Blur / Redact Region (B)"><i class="fas fa-eye-slash text-sm pointer-events-none"></i></button>
 
                 <div class="relative" id="annot-eraser-container">
                     <button id="tool-eraser" onclick="toggleEraserFlyout(event); setActiveTool('ERASER')"
                         class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
-                        title="Eraser Tool"><i class="fas fa-eraser text-sm pointer-events-none"></i></button>
+                        title="Eraser Tool (E)"><i class="fas fa-eraser text-sm pointer-events-none"></i></button>
                     <!-- Eraser Flyout -->
                     <div id="annot-eraser-flyout"
                         class="fixed -translate-x-1/2 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-lg p-1 hidden w-36 z-[400]">
@@ -522,49 +578,6 @@
                                 class="fas fa-backspace w-4 opacity-50"></i> Object Eraser</button>
                     </div>
                 </div>
-
-                <div class="relative" id="annot-text-container">
-                    <button id="tool-text"
-                        onclick="toggleTextFlyout(event); setActiveTool(AnnotationState.currentTextType)"
-                        class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
-                        title="Text Tool"><i class="fas fa-font text-sm pointer-events-none"></i></button>
-                    <!-- Text Flyout -->
-                    <div id="annot-text-flyout"
-                        class="fixed -translate-x-1/2 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-lg p-1 hidden w-36 z-[400]">
-                        <button onclick="setTextType('TEXT')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="fas fa-font w-4 opacity-50 text-center"></i> Text Box</button>
-                        <button onclick="setTextType('TEXT_CALLOUT')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="fas fa-comment-dots w-4 opacity-50 text-center"></i> Callout</button>
-                    </div>
-                </div>
-
-                <div class="relative" id="annot-shapes-container">
-                    <button id="tool-shapes" onclick="toggleShapesFlyout(event); setActiveTool('SHAPES')"
-                        class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-sub)] annot-tool-btn"
-                        title="Shapes Tool"><i class="fas fa-shapes text-sm pointer-events-none"></i></button>
-                    <!-- Shapes Flyout -->
-                    <div id="annot-shapes-flyout"
-                        class="fixed -translate-x-1/2 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-lg p-1 hidden w-32 z-[400]">
-                        <button onclick="setShapeType('LINE')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="fas fa-slash w-4 opacity-50 text-center"></i> Line</button>
-                        <button onclick="setShapeType('ARROW')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="fas fa-arrow-up w-4 opacity-50 transform rotate-45 text-center"></i>
-                            Arrow</button>
-                        <button onclick="setShapeType('POLYLINE')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="fas fa-draw-polygon w-4 opacity-50 text-center"></i> Polyline</button>
-                        <button onclick="setShapeType('RECTANGLE')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="far fa-square w-4 opacity-50 text-center"></i> Rectangle</button>
-                        <button onclick="setShapeType('ELLIPSE')"
-                            class="w-full text-left px-3 py-1.5 text-xs text-[var(--text-main)] hover:bg-[var(--hover-bg)] rounded flex items-center gap-2"><i
-                                class="far fa-circle w-4 opacity-50 text-center"></i> Ellipse</button>
-                    </div>
-                </div>
             </div>
 
             <div class="w-px h-6 bg-[var(--border)] mx-1 shrink-0"></div>
@@ -572,6 +585,22 @@
             <!-- Secondary Properties Panel -->
             <div id="annot-secondary-panel"
                 class="flex items-center gap-2 opacity-30 pointer-events-none transition-opacity shrink-0">
+                <!-- Quick Color Swatches -->
+                <div class="flex items-center gap-1.5 mr-1" id="annot-quick-swatches">
+                    <button onclick="setAnnotColor('#EF4444')" data-color="#EF4444"
+                        class="annot-quick-swatch w-5 h-5 rounded-full bg-red-500 border border-black/15 hover:scale-110"
+                        title="Red"></button>
+                    <button onclick="setAnnotColor('#FBBF24')" data-color="#FBBF24"
+                        class="annot-quick-swatch w-5 h-5 rounded-full bg-yellow-400 border border-black/15 hover:scale-110"
+                        title="Yellow"></button>
+                    <button onclick="setAnnotColor('#3B82F6')" data-color="#3B82F6"
+                        class="annot-quick-swatch w-5 h-5 rounded-full bg-blue-500 border border-black/15 hover:scale-110"
+                        title="Blue"></button>
+                    <button onclick="setAnnotColor('#000000')" data-color="#000000"
+                        class="annot-quick-swatch w-5 h-5 rounded-full bg-black border border-white/25 hover:scale-110"
+                        title="Black"></button>
+                </div>
+
                 <!-- Stroke Properties -->
                 <div class="relative flex items-center justify-center w-7 h-7" id="annot-stroke-colors">
                     <button id="annot-current-color-btn" onclick="toggleColorFlyout(event)"
@@ -772,13 +801,30 @@
                     class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-red-50 text-red-500 transition-colors"
                     title="Clear All Annotations"><i class="fas fa-trash-alt text-xs pointer-events-none"></i></button>
 
+                <div class="w-px h-5 bg-[var(--border)] mx-1"></div>
+
+                <button id="btn-annot-copy" onclick="copyAnnotatedImage()"
+                    class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-main)]"
+                    title="Copy Annotated Image (Ctrl+C)"><i class="fas fa-copy text-xs pointer-events-none"></i></button>
+                <button id="btn-annot-save-png" onclick="saveAnnotatedImage()"
+                    class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--hover-bg)] transition-colors text-[var(--text-main)]"
+                    title="Save Annotated PNG"><i class="fas fa-download text-xs pointer-events-none"></i></button>
+
                 <button onclick="annotExport()"
                     class="ml-1 w-9 h-9 rounded-full bg-[var(--accent)] hover:brightness-110 text-white shadow-sm transition-colors flex items-center justify-center"
-                    title="Save Annotations to Page">
-                    <i class="fas fa-save pointer-events-none text-sm"></i>
+                    title="Done Annotating">
+                    <i class="fas fa-check pointer-events-none text-sm"></i>
                 </button>
             </div>
         </div>
+    </div>
+
+    <!-- Non-blocking Toast Notification -->
+    <div id="app-toast"
+        class="toast-hidden fixed bottom-20 left-1/2 z-[500] flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#1f2937] text-white text-xs font-medium shadow-2xl border border-white/10">
+        <span id="app-toast-msg"></span>
+        <button id="app-toast-action"
+            class="hidden px-2.5 py-1 rounded-full bg-[var(--accent)] hover:brightness-110 text-white font-semibold transition-all"></button>
     </div>
 
     <!-- START OF LOGIC -->

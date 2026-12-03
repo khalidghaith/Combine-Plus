@@ -531,6 +531,58 @@ def _apply_annotation_overlay(pdf_path, overlays, items_list, report):
                             kwargs["morph"] = (fitz.Point(rx, ry), fitz.Matrix(node_rot))
                             
                         page.insert_text(fitz.Point(rx, ry), line, **kwargs)
+
+                elif ntype == 'BLUR':
+                    x1, y1 = get_pt(node['x'], node['y'])
+                    x2, y2 = get_pt(node['endX'], node['endY'])
+                    rect = fitz.Rect(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)) & page.rect
+                    if rect.width >= 2 and rect.height >= 2:
+                        pix = page.get_pixmap(clip=rect, dpi=150, alpha=False)
+                        img = Image.open(io.BytesIO(pix.tobytes("png")))
+                        pixel_size = max(6, int(node.get('pixelSize', 12) * scale * (150.0 / 72.0)))
+                        small_w = max(1, img.width // pixel_size)
+                        small_h = max(1, img.height // pixel_size)
+                        pixelated = img.resize((small_w, small_h), Image.Resampling.BILINEAR).resize(
+                            (img.width, img.height), Image.Resampling.NEAREST
+                        )
+                        out = io.BytesIO()
+                        pixelated.save(out, format="PNG")
+                        page.insert_image(rect, stream=out.getvalue(), overlay=True)
+
+                elif ntype == 'STEP':
+                    cx, cy = get_pt(node['x'], node['y'])
+                    radius = node.get('radius', 14) * scale
+                    badge_color = color if color is not None else (0.937, 0.267, 0.267)
+                    center = fitz.Point(cx, cy)
+
+                    # Outer white halo
+                    shape.draw_circle(center, radius + 1.5 * scale)
+                    shape.finish(color=None, fill=(1.0, 1.0, 1.0), fill_opacity=0.92)
+                    shape.commit()
+
+                    # Main filled badge
+                    shape = page.new_shape()
+                    shape.draw_circle(center, radius)
+                    shape.finish(color=None, fill=badge_color, fill_opacity=stroke_opacity)
+                    shape.commit()
+
+                    # Centered bold white number
+                    num_str = str(node.get('number', 1))
+                    font_size = radius * 1.15
+                    bold_font = fitz.Font("hebo")
+                    tw = bold_font.text_length(num_str, fontsize=font_size)
+                    tx = cx - tw / 2.0
+                    ty = cy + font_size * 0.36
+                    node_rot = node.get('rotation', 0)
+                    kwargs = {
+                        "fontsize": font_size,
+                        "fontname": "hebo",
+                        "color": (1.0, 1.0, 1.0),
+                        "fill_opacity": stroke_opacity
+                    }
+                    if node_rot != 0:
+                        kwargs["morph"] = (center, fitz.Matrix(node_rot))
+                    page.insert_text(fitz.Point(tx, ty), num_str, **kwargs)
             changed = True
 
         if changed:
