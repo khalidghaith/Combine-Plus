@@ -37,7 +37,7 @@ try {
 document.addEventListener('DOMContentLoaded', () => {
     // --- PERSISTENCE & INITIAL STATE ---
     const savedSettings = localStorage.getItem('combine-app-settings');
-    const initialSettings = savedSettings ? JSON.parse(savedSettings) : { theme: 'light', view: 'grid', resizeToFit: false, gridCols: 3, keepExpanded: false, autoAnnotatePaste: false };
+    const initialSettings = savedSettings ? JSON.parse(savedSettings) : { theme: 'light', view: 'grid', resizeToFit: false, gridCols: 3, expandedCardSize: 150, keepExpanded: false, autoAnnotatePaste: false };
     let activeDrag = null; // Central state for all drag operations: { type: 'internal' | 'external' }
 
     let state = {
@@ -45,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
         view: initialSettings.view,
         resizeToFit: initialSettings.resizeToFit,
         gridCols: initialSettings.gridCols || 3,
+        expandedCardSize: initialSettings.expandedCardSize || 150,
         keepExpanded: initialSettings.keepExpanded || false,
         autoAnnotatePaste: initialSettings.autoAnnotatePaste || false,
         expandedContainerId: null,
@@ -265,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initTouchSupport();
 
     // --- TOUCH GESTURES (ZOOM & PAN) ---
-    let gesture = { active: false, startDist: 0, startScale: 1, startCols: 3, startX: 0, startY: 0 };
+    let gesture = { active: false, startDist: 0, startScale: 1, startCols: 3, startCardSize: 150, startX: 0, startY: 0 };
 
     window.addEventListener('touchstart', (e) => {
         if (e.touches.length === 2 && !activeDrag) {
@@ -287,6 +288,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 gesture.startScale = state.viewer.scale;
             } else if (state.view === 'grid') {
                 gesture.startCols = state.gridCols;
+                gesture.startCardSize = state.expandedCardSize;
             }
         }
     }, { passive: false });
@@ -324,6 +326,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             gesture.startX = centerX;
             gesture.startY = centerY;
+        } else if (state.view === 'grid' && state.expandedContainerId !== null) {
+            // Expanded PDF Page Card Pinch Zoom
+            const scaleChange = dist / gesture.startDist;
+            setExpandedCardSize(Math.round(gesture.startCardSize * scaleChange));
         } else if (state.view === 'grid') {
             // Grid Zoom
             const scaleChange = dist / gesture.startDist;
@@ -771,9 +777,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        // 2. Grid View: Ctrl+Scroll to zoom grid
+        // 2. Grid View: Ctrl+Scroll to zoom expanded PDF cards (when expanded) or outer grid
         if (e.ctrlKey && state.view === 'grid') {
             e.preventDefault();
+            if (state.expandedContainerId !== null) {
+                zoomExpandedPages(e.deltaY < 0 ? 30 : -30);
+                return;
+            }
             if (e.deltaY < 0) {
                 state.gridCols = Math.max(1, state.gridCols - 1);
             } else {
@@ -787,10 +797,38 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }, { passive: false });
 
+    const EXPANDED_CARD_MIN = 100;
+    const EXPANDED_CARD_MAX = 440;
+
+    function setExpandedCardSize(newSize) {
+        const clamped = Math.max(EXPANDED_CARD_MIN, Math.min(EXPANDED_CARD_MAX, newSize));
+        if (clamped === state.expandedCardSize) return;
+        state.expandedCardSize = clamped;
+
+        const expandedBody = dom.gridView.querySelector('.grid-container-body[data-expanded="true"]');
+        if (expandedBody) {
+            expandedBody.style.gridTemplateColumns = `repeat(auto-fill, minmax(min(${clamped}px, 100%), 1fr))`;
+            expandedBody.classList.toggle('gap-3', clamped >= 180);
+            expandedBody.classList.toggle('gap-2', clamped < 180);
+        }
+
+        const btnOut = document.getElementById('btn-expanded-zoom-out');
+        const btnIn = document.getElementById('btn-expanded-zoom-in');
+        if (btnOut) btnOut.disabled = clamped <= EXPANDED_CARD_MIN;
+        if (btnIn) btnIn.disabled = clamped >= EXPANDED_CARD_MAX;
+
+        persistSettings();
+    }
+
+    window.zoomExpandedPages = function (delta, e) {
+        if (e) e.stopPropagation();
+        setExpandedCardSize((state.expandedCardSize || 150) + delta);
+    };
+
     // --- PERSISTENCE FUNCTIONS ---
     function persistSettings() {
         localStorage.setItem('combine-app-settings', JSON.stringify({
-            theme: state.theme, view: state.view, resizeToFit: state.resizeToFit, gridCols: state.gridCols, keepExpanded: state.keepExpanded, autoAnnotatePaste: state.autoAnnotatePaste
+            theme: state.theme, view: state.view, resizeToFit: state.resizeToFit, gridCols: state.gridCols, expandedCardSize: state.expandedCardSize, keepExpanded: state.keepExpanded, autoAnnotatePaste: state.autoAnnotatePaste
         }));
     }
 
@@ -2588,6 +2626,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const icon = item.type === 'img' ? 'fa-image' : 'fa-file-pdf';
 
+                const zoomControls = isExpanded ? `
+                        <div class="flex items-center gap-0.5 bg-[var(--bg-container)] border border-[var(--border)] rounded-md p-0.5 mr-1" onclick="event.stopPropagation()" ondblclick="event.stopPropagation()">
+                            <button id="btn-expanded-zoom-out" onclick="zoomExpandedPages(-30, event)" ${state.expandedCardSize <= EXPANDED_CARD_MIN ? 'disabled' : ''} title="Shrink Pages (Ctrl+Scroll)" class="w-6 h-6 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 flex items-center justify-center text-[var(--text-sub)] transition-colors">
+                                <i class="fas fa-search-minus text-[11px]"></i>
+                            </button>
+                            <button id="btn-expanded-zoom-in" onclick="zoomExpandedPages(30, event)" ${state.expandedCardSize >= EXPANDED_CARD_MAX ? 'disabled' : ''} title="Enlarge Pages (Ctrl+Scroll)" class="w-6 h-6 rounded hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 flex items-center justify-center text-[var(--text-sub)] transition-colors">
+                                <i class="fas fa-search-plus text-[11px]"></i>
+                            </button>
+                        </div>
+                ` : '';
+
                 el.innerHTML = `
                     <div class="flex items-center px-4 py-3 bg-[var(--bg-secondary)] border-b border-[var(--border)] gap-3 select-none">
                         <div class="w-8 h-8 rounded flex items-center justify-center ${item.thumbBg} text-[var(--text-sub)] item-icon">
@@ -2597,6 +2646,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="text-sm font-semibold truncate item-name">${item.name}</div>
                             <div class="text-xs text-[var(--text-sub)] item-info">${item.pages.length} pages</div>
                         </div>
+                        ${zoomControls}
                         <button onclick="duplicateItem('${item.id}', event)" title="Duplicate PDF" class="w-8 h-8 rounded hover:bg-black/5 flex items-center justify-center text-[var(--text-sub)] transition-transform">
                             <i class="fas fa-clone"></i>
                         </button>
@@ -2609,13 +2659,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const body = document.createElement('div');
                 // Use min-height and flex-grow to better fill the expanded space
+                const cardSize = isExpanded ? (state.expandedCardSize || 150) : 100;
+                const gapClass = (isExpanded && cardSize >= 180) ? 'gap-3' : 'gap-2';
                 const height = isExpanded ? "min-h-[500px] flex-1" : "flex-1";
-                body.className = `p-3 grid gap-2 ${height} overflow-y-auto content-start transition-all grid-container-body flex-grow`;
-                // Dynamic grid columns: fits as many 100px cards as possible, preventing them from becoming too small
-                body.style.gridTemplateColumns = "repeat(auto-fill, minmax(100px, 1fr))";
+                body.className = `p-3 grid ${gapClass} ${height} overflow-y-auto content-start transition-all grid-container-body flex-grow`;
+                body.dataset.expanded = isExpanded ? 'true' : 'false';
+                // Dynamic grid columns: user-zoomable when expanded, compact preview when collapsed
+                body.style.gridTemplateColumns = `repeat(auto-fill, minmax(min(${cardSize}px, 100%), 1fr))`;
 
                 item.pages.forEach((page, pIdx) => {
-                    body.appendChild(createPageCard(page, item, parentIdx, pIdx, false));
+                    body.appendChild(createPageCard(page, item, parentIdx, pIdx, false, false, isExpanded));
                 });
                 el.appendChild(body);
                 el.addEventListener('dragstart', handleDragStart);
@@ -2632,12 +2685,12 @@ document.addEventListener('DOMContentLoaded', () => {
         updateGridDensity();
     }
 
-    function createPageCard(page, parent, parentIdx, pageIdx, isTopLevel, isCompressed = false) {
+    function createPageCard(page, parent, parentIdx, pageIdx, isTopLevel, isCompressed = false, isInExpanded = false) {
         const el = document.createElement('div');
         const base = "selectable-item relative group flex flex-col gap-2 cursor-grab active:cursor-grabbing select-none bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg hover:shadow-md transition-all";
-        // FIX: Apply aspect ratio to the top-level card itself, and ensure padding is part of it.
+        // FIX: Apply aspect ratio to the top-level and expanded inner cards so they scale proportionally on zoom.
         // The inner thumbnail will be flex-1 to fill the remaining space.
-        const size = isTopLevel ? "p-3 col-span-1 aspect-[3/4]" : "p-2";
+        const size = isTopLevel ? "p-3 col-span-1 aspect-[3/4]" : (isInExpanded ? "p-2.5 aspect-[3/4]" : "p-2");
         const stateClass = isCompressed ? "compressed-state" : "";
         el.className = `${base} ${size} ${stateClass}`;
         el.draggable = true;
