@@ -422,24 +422,26 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                 has_stroke = True
 
             if ntype in ('PATH', 'POLYLINE') and node.get('points'):
-                pts = [get_pt(p['x'], p['y']) for p in node.get('points')]
-                fitz_pts = [fitz.Point(x, y) for x, y in pts]
                 is_closed = node.get('closed', False)
-                if is_closed and len(fitz_pts) > 0:
-                    fitz_pts.append(fitz_pts[0])
+                effective_fill = fill_color if is_closed else None
+                if has_stroke or effective_fill is not None:
+                    pts = [get_pt(p['x'], p['y']) for p in node.get('points')]
+                    fitz_pts = [fitz.Point(x, y) for x, y in pts]
+                    if is_closed and len(fitz_pts) > 0:
+                        fitz_pts.append(fitz_pts[0])
 
-                shape.draw_polyline(fitz_pts)
-                shape.finish(
-                    color=color if has_stroke else None,
-                    fill=fill_color,
-                    width=thickness,
-                    stroke_opacity=stroke_opacity,
-                    fill_opacity=fill_opacity,
-                    dashes=dashes,
-                    lineCap=1, lineJoin=1,
-                    closePath=is_closed
-                )
-                shape.commit()
+                    shape.draw_polyline(fitz_pts)
+                    shape.finish(
+                        color=color if has_stroke else None,
+                        fill=effective_fill,
+                        width=thickness,
+                        stroke_opacity=stroke_opacity,
+                        fill_opacity=fill_opacity,
+                        dashes=dashes,
+                        lineCap=1, lineJoin=1,
+                        closePath=is_closed
+                    )
+                    shape.commit()
 
             elif ntype == 'SHAPE':
                 stype = node.get('shapeType')
@@ -449,35 +451,70 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                 if stype == 'LINE':
                     if has_stroke:
                         shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
+                        shape.finish(
+                            color=color,
+                            fill=None,
+                            width=thickness,
+                            stroke_opacity=stroke_opacity,
+                            fill_opacity=fill_opacity,
+                            dashes=dashes,
+                            lineCap=1, lineJoin=1,
+                            closePath=False
+                        )
+                        shape.commit()
                 elif stype == 'RECTANGLE':
-                    ux1, uy1 = node['x'], node['y']
-                    ux2, uy2 = node['endX'], node['endY']
-                    pts = [
-                        get_pt(ux1, uy1),
-                        get_pt(ux2, uy1),
-                        get_pt(ux2, uy2),
-                        get_pt(ux1, uy2)
-                    ]
-                    fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
-                    if len(fitz_pts) > 0:
-                        fitz_pts.append(fitz_pts[0])
-                    shape.draw_polyline(fitz_pts)
+                    if has_stroke or fill_color is not None:
+                        ux1, uy1 = node['x'], node['y']
+                        ux2, uy2 = node['endX'], node['endY']
+                        pts = [
+                            get_pt(ux1, uy1),
+                            get_pt(ux2, uy1),
+                            get_pt(ux2, uy2),
+                            get_pt(ux1, uy2)
+                        ]
+                        fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
+                        if len(fitz_pts) > 0:
+                            fitz_pts.append(fitz_pts[0])
+                        shape.draw_polyline(fitz_pts)
+                        shape.finish(
+                            color=color if has_stroke else None,
+                            fill=fill_color,
+                            width=thickness,
+                            stroke_opacity=stroke_opacity,
+                            fill_opacity=fill_opacity,
+                            dashes=dashes,
+                            lineCap=1, lineJoin=1,
+                            closePath=True
+                        )
+                        shape.commit()
                 elif stype == 'ELLIPSE':
-                    ux1, uy1 = node['x'], node['y']
-                    ux2, uy2 = node['endX'], node['endY']
-                    pts = [
-                        get_pt(ux1, uy1),
-                        get_pt(ux2, uy1),
-                        get_pt(ux2, uy2),
-                        get_pt(ux1, uy2)
-                    ]
-                    quad = fitz.Quad(pts[0], pts[1], pts[3], pts[2])
-                    shape.draw_oval(quad)
+                    if has_stroke or fill_color is not None:
+                        ux1, uy1 = node['x'], node['y']
+                        ux2, uy2 = node['endX'], node['endY']
+                        pts = [
+                            get_pt(ux1, uy1),
+                            get_pt(ux2, uy1),
+                            get_pt(ux2, uy2),
+                            get_pt(ux1, uy2)
+                        ]
+                        quad = fitz.Quad(pts[0], pts[1], pts[3], pts[2])
+                        shape.draw_oval(quad)
+                        shape.finish(
+                            color=color if has_stroke else None,
+                            fill=fill_color,
+                            width=thickness,
+                            stroke_opacity=stroke_opacity,
+                            fill_opacity=fill_opacity,
+                            dashes=dashes,
+                            lineCap=1, lineJoin=1,
+                            closePath=True
+                        )
+                        shape.commit()
                 elif stype == 'ARROW':
                     if has_stroke:
                         shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
                         shape.finish(
-                            color=color if has_stroke else None,
+                            color=color,
                             width=thickness,
                             stroke_opacity=stroke_opacity,
                             dashes=dashes,
@@ -486,36 +523,25 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                         )
                         shape.commit()
 
-                        shape = page.new_shape()
                         dx = x2 - x1
                         dy = y2 - y1
-                        angle = math.atan2(dy, dx)
-                        headlen = 12 * scale
-                        p3 = fitz.Point(x2 - headlen * math.cos(angle - math.pi / 6), y2 - headlen * math.sin(angle - math.pi / 6))
-                        p4 = fitz.Point(x2 - headlen * math.cos(angle + math.pi / 6), y2 - headlen * math.sin(angle + math.pi / 6))
-                        shape.draw_line(fitz.Point(x2, y2), p3)
-                        shape.draw_line(fitz.Point(x2, y2), p4)
-                        shape.finish(
-                            color=color if has_stroke else None,
-                            width=thickness,
-                            stroke_opacity=stroke_opacity,
-                            dashes=None,
-                            lineCap=1, lineJoin=1,
-                            closePath=False
-                        )
-
-                if stype in ('LINE', 'RECTANGLE', 'ELLIPSE'):
-                    shape.finish(
-                        color=color if has_stroke else None,
-                        fill=fill_color,
-                        width=thickness,
-                        stroke_opacity=stroke_opacity,
-                        fill_opacity=fill_opacity,
-                        dashes=dashes,
-                        lineCap=1, lineJoin=1,
-                        closePath=(stype in ('RECTANGLE', 'ELLIPSE'))
-                    )
-                shape.commit()
+                        if math.hypot(dx, dy) > 0.5:
+                            shape = page.new_shape()
+                            angle = math.atan2(dy, dx)
+                            headlen = 12 * scale
+                            p3 = fitz.Point(x2 - headlen * math.cos(angle - math.pi / 6), y2 - headlen * math.sin(angle - math.pi / 6))
+                            p4 = fitz.Point(x2 - headlen * math.cos(angle + math.pi / 6), y2 - headlen * math.sin(angle + math.pi / 6))
+                            shape.draw_line(fitz.Point(x2, y2), p3)
+                            shape.draw_line(fitz.Point(x2, y2), p4)
+                            shape.finish(
+                                color=color,
+                                width=thickness,
+                                stroke_opacity=stroke_opacity,
+                                dashes=None,
+                                lineCap=1, lineJoin=1,
+                                closePath=False
+                            )
+                            shape.commit()
 
             elif ntype == 'TEXT':
                 txt = node.get('text', '')
@@ -605,23 +631,24 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                     )
                     shape.commit()
 
-                    shape = page.new_shape()
-                    angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
-                    headlen = 12 * scale
-                    p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
-                    p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
-                    shape.draw_line(fitz.Point(*p3), p4)
-                    shape.draw_line(fitz.Point(*p3), p5)
+                    if math.hypot(p3[0] - p2[0], p3[1] - p2[1]) > 0.5:
+                        shape = page.new_shape()
+                        angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
+                        headlen = 12 * scale
+                        p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
+                        p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
+                        shape.draw_line(fitz.Point(*p3), p4)
+                        shape.draw_line(fitz.Point(*p3), p5)
 
-                    shape.finish(
-                        color=leader_color,
-                        width=leader_width,
-                        stroke_opacity=stroke_opacity,
-                        dashes=None,
-                        lineCap=1, lineJoin=1,
-                        closePath=False
-                    )
-                    shape.commit()
+                        shape.finish(
+                            color=leader_color,
+                            width=leader_width,
+                            stroke_opacity=stroke_opacity,
+                            dashes=None,
+                            lineCap=1, lineJoin=1,
+                            closePath=False
+                        )
+                        shape.commit()
                     shape = page.new_shape()
 
                 def rotate_pt(px, py, ox, oy):
@@ -677,7 +704,7 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                         "fill_opacity": stroke_opacity
                     }
                     if node_rot != 0:
-                        kwargs["morph"] = (fitz.Point(rx, ry), fitz.Matrix(node_rot))
+                        kwargs["morph"] = (fitz.Point(rx, ry), fitz.Matrix(-node_rot))
 
                     page.insert_text(fitz.Point(rx, ry), line, **kwargs)
 
@@ -715,7 +742,7 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                     "fill_opacity": stroke_opacity
                 }
                 if node_rot != 0:
-                    kwargs["morph"] = (center, fitz.Matrix(node_rot))
+                    kwargs["morph"] = (center, fitz.Matrix(-node_rot))
                 page.insert_text(fitz.Point(tx, ty), num_str, **kwargs)
         changed = True
 

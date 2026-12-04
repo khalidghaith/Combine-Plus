@@ -924,6 +924,17 @@ function renderAnnotations() {
     });
 }
 
+function getTextBoxCenter(annot, ox = annot.x, oy = annot.y) {
+    const hw = (annot._width || 0) / 2;
+    const hh = (annot._height || annot.fontSize || 16) / 2;
+    if (!annot.rotation) return { x: ox + hw, y: oy + hh };
+    const rad = (annot.rotation * Math.PI) / 180;
+    return {
+        x: ox + hw * Math.cos(rad) - hh * Math.sin(rad),
+        y: oy + hw * Math.sin(rad) + hh * Math.cos(rad)
+    };
+}
+
 function drawAnnotation(ctx, annot) {
     const sOpacity = (annot.strokeOpacity !== undefined ? annot.strokeOpacity : (annot.opacity || 100)) / 100;
     const fOpacity = (annot.fillOpacity !== undefined ? annot.fillOpacity : (annot.opacity || 100)) / 100;
@@ -1035,38 +1046,58 @@ function drawAnnotation(ctx, annot) {
             else ctx.setLineDash([]);
 
             ctx.beginPath();
-            ctx.moveTo(intersectX, intersectY);
-            ctx.lineTo(elbowX, elbowY);
-            ctx.lineTo(headX, headY);
+            if (annot.calloutStep === 1) {
+                ctx.moveTo(elbowX, elbowY);
+                ctx.lineTo(headX, headY);
+            } else {
+                ctx.moveTo(intersectX, intersectY);
+                ctx.lineTo(elbowX, elbowY);
+                ctx.lineTo(headX, headY);
+            }
             ctx.stroke();
 
-            const angle = Math.atan2(headY - elbowY, headX - elbowX);
-            const headlen = 12;
+            if (Math.hypot(headX - elbowX, headY - elbowY) > 0.5) {
+                const angle = Math.atan2(headY - elbowY, headX - elbowX);
+                const headlen = 12;
 
-            ctx.save();
-            ctx.setLineDash([]);
-            ctx.beginPath();
-            ctx.moveTo(headX, headY);
-            ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
-            ctx.moveTo(headX, headY);
-            ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
-            ctx.stroke();
-            ctx.restore();
+                ctx.save();
+                ctx.setLineDash([]);
+                ctx.beginPath();
+                ctx.moveTo(headX, headY);
+                ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
+                ctx.moveTo(headX, headY);
+                ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
+                ctx.stroke();
+                ctx.restore();
+            }
             ctx.restore();
         }
 
-        if (annot.fillColor && annot.fillColor !== 'transparent') {
-            ctx.fillStyle = hexToRgba(annot.fillColor, fOpacity);
-            ctx.fillRect(-padding, -padding, textWidth + padding * 2, textHeight * lines.length + padding * 2);
-        }
-        if (annot.color && annot.color !== 'transparent' && annot.thickness > 0 && annot.strokeStyle !== 'none') {
-            ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
-            ctx.lineWidth = annot.thickness;
-            if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
-            else if (annot.strokeStyle === 'dotted') ctx.setLineDash([annot.thickness, annot.thickness * 2]);
-            else ctx.setLineDash([]);
-            ctx.strokeRect(-padding, -padding, textWidth + padding * 2, textHeight * lines.length + padding * 2);
-            ctx.setLineDash([]);
+        if (annot.calloutStep !== 1) {
+            const hasBoxFill = !!(annot.fillColor && annot.fillColor !== 'transparent');
+            const hasBoxStroke = !!(annot.color && annot.color !== 'transparent' && annot.thickness > 0 && annot.strokeStyle !== 'none');
+
+            if (hasBoxFill) {
+                ctx.fillStyle = hexToRgba(annot.fillColor, fOpacity);
+                ctx.fillRect(-padding, -padding, textWidth + padding * 2, textHeight * lines.length + padding * 2);
+            }
+            if (hasBoxStroke) {
+                ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
+                ctx.lineWidth = annot.thickness;
+                if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
+                else if (annot.strokeStyle === 'dotted') ctx.setLineDash([annot.thickness, annot.thickness * 2]);
+                else ctx.setLineDash([]);
+                ctx.strokeRect(-padding, -padding, textWidth + padding * 2, textHeight * lines.length + padding * 2);
+                ctx.setLineDash([]);
+            } else if (annot.calloutStep === 2 && !hasBoxFill) {
+                const s = pdfRenderState.scale || 1;
+                ctx.save();
+                ctx.strokeStyle = 'rgba(59, 130, 246, 0.55)';
+                ctx.lineWidth = 1 / s;
+                ctx.setLineDash([4 / s, 3 / s]);
+                ctx.strokeRect(-padding, -padding, Math.max(textWidth, 40) + padding * 2, textHeight * lines.length + padding * 2);
+                ctx.restore();
+            }
         }
 
         if (annot.text && !annot._isEditing) {
@@ -1616,6 +1647,20 @@ function isPointInAnnotation(annot, x, y, tolerance) {
         const h = annot._height || 20;
         const p = (annot.padding || 5);
         if (lx >= -p && lx <= w + p && ly >= -p && ly <= h + p) return true;
+        if (annot.leaderHead && annot.leaderElbow) {
+            const center = getTextBoxCenter(annot);
+            const segs = [
+                [center, annot.leaderElbow],
+                [annot.leaderElbow, annot.leaderHead]
+            ];
+            for (const [a, b] of segs) {
+                const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+                let t = ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / (l2 || 1);
+                t = Math.max(0, Math.min(1, t));
+                const dist = Math.hypot(x - (a.x + t * (b.x - a.x)), y - (a.y + t * (b.y - a.y)));
+                if (dist < tolerance) return true;
+            }
+        }
     } else if (annot.type === 'SHAPE') {
         if (annot.shapeType === 'RECTANGLE') {
             const minX = Math.min(annot.x, annot.endX);
@@ -2061,13 +2106,12 @@ function handlePointerDown(e) {
             const snapTol = 15 / (pdfRenderState.scale || 1);
 
             // Snap box center-points to the elbow
-            const centerX = px + (currentAnnotation._width || 0) / 2;
-            const centerY = py + (currentAnnotation._height || currentAnnotation.fontSize || 16) / 2;
+            const center = getTextBoxCenter(currentAnnotation, px, py);
 
-            if (Math.abs(centerX - currentAnnotation.leaderElbow.x) < snapTol)
-                px = currentAnnotation.leaderElbow.x - (currentAnnotation._width || 0) / 2;
-            if (Math.abs(centerY - currentAnnotation.leaderElbow.y) < snapTol)
-                py = currentAnnotation.leaderElbow.y - (currentAnnotation._height || currentAnnotation.fontSize || 16) / 2;
+            if (Math.abs(center.x - currentAnnotation.leaderElbow.x) < snapTol)
+                px += currentAnnotation.leaderElbow.x - center.x;
+            if (Math.abs(center.y - currentAnnotation.leaderElbow.y) < snapTol)
+                py += currentAnnotation.leaderElbow.y - center.y;
 
             currentAnnotation.x = px;
             currentAnnotation.y = py;
@@ -2161,15 +2205,14 @@ function handlePointerMove(e) {
                 let px = x;
                 let py = y;
                 const snapTol = 15 / (pdfRenderState.scale || 1);
-                const cX = annot.x + (annot._width || 0) / 2;
-                const cY = annot.y + (annot._height || annot.fontSize || 16) / 2;
+                const center = getTextBoxCenter(annot);
 
                 // Snap elbow to the horizontal/vertical mid-points of the box sides
                 if (Math.abs(px - annot.leaderHead.x) < snapTol) px = annot.leaderHead.x;
-                else if (Math.abs(px - cX) < snapTol) px = cX;
+                else if (Math.abs(px - center.x) < snapTol) px = center.x;
 
                 if (Math.abs(py - annot.leaderHead.y) < snapTol) py = annot.leaderHead.y;
-                else if (Math.abs(py - cY) < snapTol) py = cY;
+                else if (Math.abs(py - center.y) < snapTol) py = center.y;
 
                 annot.leaderElbow.x = px;
                 annot.leaderElbow.y = py;
@@ -2265,21 +2308,8 @@ function handlePointerMove(e) {
         const annot = AnnotationState.annotations.find(a => a.id === AnnotationState.selectedAnnotationId);
         if (annot) {
             if (annot.type === 'TEXT') {
-                let newX = x - dragOffset.x;
-                let newY = y - dragOffset.y;
-
-                if (annot.leaderHead && annot.leaderElbow) {
-                    const snapTol = 15 / (pdfRenderState.scale || 1);
-                    const cX = newX + (annot._width || 0) / 2;
-                    const cY = newY + (annot._height || annot.fontSize || 16) / 2;
-
-                    if (Math.abs(cX - annot.leaderElbow.x) < snapTol) {
-                        newX = annot.leaderElbow.x - (annot._width || 0) / 2;
-                    }
-                    if (Math.abs(cY - annot.leaderElbow.y) < snapTol) {
-                        newY = annot.leaderElbow.y - (annot._height || annot.fontSize || 16) / 2;
-                    }
-                }
+                const newX = x - dragOffset.x;
+                const newY = y - dragOffset.y;
 
                 const dx = newX - annot.x;
                 const dy = newY - annot.y;
@@ -2346,13 +2376,12 @@ function handlePointerMove(e) {
             currentAnnotation.x = px;
             currentAnnotation.y = py;
         } else if (currentAnnotation.calloutStep === 2) {
-            const centerX = px + (currentAnnotation._width || 0) / 2;
-            const centerY = py + (currentAnnotation._height || currentAnnotation.fontSize || 16) / 2;
+            const center = getTextBoxCenter(currentAnnotation, px, py);
 
-            if (Math.abs(centerX - currentAnnotation.leaderElbow.x) < snapTol)
-                px = currentAnnotation.leaderElbow.x - (currentAnnotation._width || 0) / 2;
-            if (Math.abs(centerY - currentAnnotation.leaderElbow.y) < snapTol)
-                py = currentAnnotation.leaderElbow.y - (currentAnnotation._height || currentAnnotation.fontSize || 16) / 2;
+            if (Math.abs(center.x - currentAnnotation.leaderElbow.x) < snapTol)
+                px += currentAnnotation.leaderElbow.x - center.x;
+            if (Math.abs(center.y - currentAnnotation.leaderElbow.y) < snapTol)
+                py += currentAnnotation.leaderElbow.y - center.y;
 
             currentAnnotation.x = px;
             currentAnnotation.y = py;
@@ -2549,6 +2578,7 @@ function handleDoubleClick(e) {
         finishPolyline();
         return;
     }
+    if (isDrawing && currentAnnotation) return;
     // Edit text / callout annotation
     if (AnnotationState.currentActiveTool === 'POINTER' ||
         AnnotationState.currentActiveTool === 'TEXT' ||
@@ -2681,9 +2711,19 @@ function enterTextEditMode(annot) {
         const w = annot._width || 80;
         const h = annot._height || annot.fontSize || 16;
 
-        // Calculate relative vector from box center to elbow
-        const relX = annot.leaderElbow.x - (annot.x + w / 2);
-        const relY = annot.leaderElbow.y - (annot.y + h / 2);
+        let localElbowX = annot.leaderElbow.x - annot.x;
+        let localElbowY = annot.leaderElbow.y - annot.y;
+        if (annot.rotation) {
+            const rad = (-annot.rotation * Math.PI) / 180;
+            const rx = localElbowX * Math.cos(rad) - localElbowY * Math.sin(rad);
+            const ry = localElbowX * Math.sin(rad) + localElbowY * Math.cos(rad);
+            localElbowX = rx;
+            localElbowY = ry;
+        }
+
+        // Calculate relative vector from box center to elbow in local space
+        const relX = localElbowX - w / 2;
+        const relY = localElbowY - h / 2;
 
         // Normalize by dimensions to prioritize the true "side" connection
         if (Math.abs(relY / h) > Math.abs(relX / w)) {
@@ -2737,7 +2777,7 @@ function enterTextEditMode(annot) {
         min-width: 60px;
         min-height: 1.5em;
         line-height: 1;
-        text-align: ${horizontalAnchor};
+        text-align: left;
     `;
 
     const updateSize = () => {
@@ -2755,9 +2795,15 @@ function enterTextEditMode(annot) {
             const newW = annot._width || 0;
             const deltaW = newW - oldW;
 
-            // Shift X coordinate based on the anchor to control growth direction
-            if (horizontalAnchor === 'right') annot.x -= deltaW;
-            else if (horizontalAnchor === 'center') annot.x -= deltaW / 2;
+            // Shift box along its local X axis based on the anchor to control growth direction
+            let shift = 0;
+            if (horizontalAnchor === 'right') shift = deltaW;
+            else if (horizontalAnchor === 'center') shift = deltaW / 2;
+            if (shift !== 0) {
+                const rad = ((annot.rotation || 0) * Math.PI) / 180;
+                annot.x -= shift * Math.cos(rad);
+                annot.y -= shift * Math.sin(rad);
+            }
 
             if (deltaW !== 0) {
                 renderAnnotations();
@@ -2776,6 +2822,9 @@ function enterTextEditMode(annot) {
         textarea.style.color = nextColor;
         textarea.style.font = `${annot.fontSize * curS}px ${annot.fontFamily}`;
         updateSize();
+        if (document.activeElement !== textarea && (!document.activeElement || document.activeElement.tagName !== 'INPUT')) {
+            textarea.focus();
+        }
     };
 
     const commit = (skipToolSwitch = false) => {
