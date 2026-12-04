@@ -267,3 +267,30 @@ body {
     box-shadow: 0 0 0 2px var(--bg-secondary), 0 0 0 4px var(--accent);
     transform: scale(1.1);
 }
+
+/* Export Modal Segmented Controls */
+.export-seg-btn {
+    color: var(--text-sub);
+    background: transparent;
+}
+
+.export-seg-btn:hover:not(:disabled):not(.active) {
+    color: inherit;
+    background: rgba(0, 0, 0, 0.04);
+}
+
+.theme-dark .export-seg-btn:hover:not(:disabled):not(.active) {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.export-seg-btn.active {
+    background: var(--bg-secondary);
+    color: var(--accent-strong);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.theme-dark .export-seg-btn.active {
+    background: #444444;
+    color: #FDBA74;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}

@@ -38,12 +38,41 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- PERSISTENCE & INITIAL STATE ---
     const savedSettings = localStorage.getItem('combine-app-settings');
     const initialSettings = savedSettings ? JSON.parse(savedSettings) : { theme: 'light', view: 'grid', resizeToFit: false, gridCols: 3, expandedCardSize: 150, keepExpanded: false, autoAnnotatePaste: false };
+
+    const DEFAULT_EXPORT_PREFS = {
+        mode: 'merge',
+        zipOutput: false,
+        imageFormat: 'png',
+        imageDpiPreset: '150',
+        imageCustomDpi: 200,
+        imageQuality: 90,
+        pageSize: initialSettings.resizeToFit ? 'a4' : 'original',
+        fitMode: 'width',
+        compressionPreset: 'none',
+        triggerDpi: 300,
+        targetDpi: 150,
+        jpegQuality: 85,
+        bookmarks: true,
+        redactBlur: true,
+        stripMetadata: false
+    };
+
+    let savedExportPrefs = {};
+    try {
+        const rawExportPrefs = localStorage.getItem('combine-export-prefs');
+        if (rawExportPrefs) savedExportPrefs = JSON.parse(rawExportPrefs) || {};
+    } catch (_) { }
+
+    let exportPrefs = { ...DEFAULT_EXPORT_PREFS, ...savedExportPrefs };
+    let exportScope = 'all';
+    let lastExportResultInfo = null;
+
     let activeDrag = null; // Central state for all drag operations: { type: 'internal' | 'external' }
 
     let state = {
         theme: initialSettings.theme,
         view: initialSettings.view,
-        resizeToFit: initialSettings.resizeToFit,
+        resizeToFit: exportPrefs.pageSize !== 'original',
         gridCols: initialSettings.gridCols || 3,
         expandedCardSize: initialSettings.expandedCardSize || 150,
         keepExpanded: initialSettings.keepExpanded || false,
@@ -98,6 +127,8 @@ document.addEventListener('DOMContentLoaded', () => {
         helpModal: document.getElementById('help-modal'),
         resetModal: document.getElementById('reset-modal'),
         messageModal: document.getElementById('message-modal'),
+        exportModal: document.getElementById('export-modal'),
+        exportSummaryModal: document.getElementById('export-summary-modal'),
         fileInput: document.getElementById('file-input'),
         viewerModal: document.getElementById('viewer-modal'),
         viewerContentWrapper: document.getElementById('viewer-content-wrapper'),
@@ -502,6 +533,22 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        if (dom.exportSummaryModal && !dom.exportSummaryModal.classList.contains('hidden')) {
+            if (e.key === 'Escape' || e.key === 'Enter') {
+                e.preventDefault();
+                closeExportSummaryModal();
+            }
+            return;
+        }
+
+        if (dom.exportModal && !dom.exportModal.classList.contains('hidden')) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeExportModal();
+            }
+            return;
+        }
+
         if (!dom.messageModal.classList.contains('hidden')) {
             if (e.key === 'Enter' || e.key === 'Escape') {
                 e.preventDefault();
@@ -511,7 +558,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Input protection
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 
         // Delete
         if ((e.key === 'Delete' || e.key === 'Backspace') && state.selected.size > 0) {
@@ -832,9 +879,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
     }
 
-    window.toggleResizeSetting = function () {
-        state.resizeToFit = document.getElementById('resize-chk').checked;
-        persistSettings();
+    function saveExportPrefs() {
+        try {
+            localStorage.setItem('combine-export-prefs', JSON.stringify(exportPrefs));
+        } catch (_) { }
     }
 
     window.toggleKeepExpanded = function () {
@@ -1058,120 +1106,647 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- EXPORT LOGIC ---
+    function collectExportScopeData(scope) {
+        const pages = [];
+        const groupIds = new Set();
+        let blurCount = 0;
+
+        state.items.forEach(item => {
+            if (!item || !item.pages || item.pages.length === 0) return;
+            const itemSelected = scope === 'all' || state.selected.has(item.id);
+
+            item.pages.forEach(p => {
+                if (itemSelected || state.selected.has(p.id)) {
+                    pages.push({
+                        page: p,
+                        parentName: item.name,
+                        parentId: item.id
+                    });
+                    groupIds.add(item.id);
+                    if (p.annotationData && Array.isArray(p.annotationData.nodes)) {
+                        p.annotationData.nodes.forEach(n => {
+                            if (n && n.type === 'BLUR') blurCount++;
+                        });
+                    }
+                }
+            });
+        });
+
+        return {
+            pages,
+            topLevelGroupCount: groupIds.size,
+            blurCount
+        };
+    }
+
+    function formatFileSize(bytes) {
+        if (bytes === null || bytes === undefined || isNaN(bytes) || bytes < 0) return '—';
+        if (bytes < 1024) return `${bytes} B`;
+        const kb = bytes / 1024;
+        if (kb < 1024) return `${kb.toFixed(1)} KB`;
+        const mb = kb / 1024;
+        if (mb < 1024) return `${mb.toFixed(2)} MB`;
+        return `${(mb / 1024).toFixed(2)} GB`;
+    }
+
+    function setAccordionOpen(name, isOpen) {
+        const body = document.getElementById(`export-${name}-body`);
+        const chevron = document.getElementById(`export-${name}-chevron`);
+        if (!body || !chevron) return;
+        body.classList.toggle('hidden', !isOpen);
+        chevron.style.transform = isOpen ? 'rotate(180deg)' : '';
+    }
+
+    window.toggleExportAccordion = function (name) {
+        const body = document.getElementById(`export-${name}-body`);
+        if (!body) return;
+        setAccordionOpen(name, body.classList.contains('hidden'));
+    };
+
+    window.toggleExportPasswordVisibility = function () {
+        const input = document.getElementById('export-password');
+        const eye = document.getElementById('export-password-eye');
+        if (!input || !eye) return;
+        const showing = input.type === 'text';
+        input.type = showing ? 'password' : 'text';
+        eye.className = showing ? 'fas fa-eye text-xs' : 'fas fa-eye-slash text-xs';
+    };
+
+    window.updateExportAccordionBadges = function () {
+        const mode = document.getElementById('export-mode')?.value || 'merge';
+        const isImages = mode === 'images';
+
+        // Security badge
+        const secBadge = document.getElementById('export-security-badge');
+        if (secBadge) {
+            const tags = [];
+            const pwd = document.getElementById('export-password')?.value || '';
+            const redactBlur = document.getElementById('export-redact-blur-chk')?.checked ?? true;
+            if (!isImages && pwd.length > 0) tags.push('Password');
+            if (!redactBlur) tags.push('Redaction Off');
+            if (tags.length > 0) {
+                secBadge.textContent = tags.join(' · ');
+                secBadge.classList.remove('hidden');
+            } else {
+                secBadge.classList.add('hidden');
+            }
+        }
+
+        // Metadata badge
+        const metaBadge = document.getElementById('export-metadata-badge');
+        if (metaBadge) {
+            const strip = document.getElementById('export-strip-meta-chk')?.checked ?? false;
+            const hasCustomMeta = ['export-meta-title', 'export-meta-author', 'export-meta-subject', 'export-meta-keywords']
+                .some(id => (document.getElementById(id)?.value || '').trim().length > 0);
+            if (strip) {
+                metaBadge.textContent = 'Stripped';
+                metaBadge.classList.remove('hidden');
+            } else if (hasCustomMeta) {
+                metaBadge.textContent = 'Custom';
+                metaBadge.classList.remove('hidden');
+            } else {
+                metaBadge.classList.add('hidden');
+            }
+        }
+    };
+
+    window.setExportScope = function (scope) {
+        if (scope === 'selected') {
+            const selData = collectExportScopeData('selected');
+            if (selData.pages.length === 0) return;
+        }
+        exportScope = scope === 'selected' ? 'selected' : 'all';
+        syncExportModalUI(false);
+    };
+
+    window.setExportFitMode = function (fitMode) {
+        exportPrefs.fitMode = fitMode === 'sheet' ? 'sheet' : 'width';
+        saveExportPrefs();
+        syncExportModalUI(false);
+    };
+
+    function syncExportModalUI(readInputs = true) {
+        const modeSelect = document.getElementById('export-mode');
+        const batchOption = document.getElementById('export-batch-option');
+        const batchWarning = document.getElementById('batch-warning');
+        const zipRow = document.getElementById('export-zip-row');
+        const zipChk = document.getElementById('export-zip-chk');
+
+        const imageOptions = document.getElementById('export-image-options');
+        const imageFormatSel = document.getElementById('export-image-format');
+        const imageDpiPresetSel = document.getElementById('export-image-dpi-preset');
+        const imageCustomDpiRow = document.getElementById('export-image-custom-dpi-row');
+        const imageCustomDpiInput = document.getElementById('export-image-custom-dpi');
+        const imageQualityRow = document.getElementById('export-image-quality-row');
+        const imageQualityInput = document.getElementById('export-image-quality');
+        const imageQualityVal = document.getElementById('export-image-quality-val');
+
+        const pdfOptions = document.getElementById('export-pdf-options');
+        const pageSizeSel = document.getElementById('export-page-size');
+        const fitModePanel = document.getElementById('export-fit-mode-panel');
+        const fitWidthBtn = document.getElementById('export-fit-width');
+        const fitSheetBtn = document.getElementById('export-fit-sheet');
+        const fitModeHint = document.getElementById('export-fit-mode-hint');
+
+        const compPresetSel = document.getElementById('export-compression-preset');
+        const customCompPanel = document.getElementById('export-custom-compression-panel');
+        const triggerDpiInput = document.getElementById('opt-trigger-dpi');
+        const targetDpiInput = document.getElementById('opt-target-dpi');
+        const jpegQualityInput = document.getElementById('opt-jpeg-quality');
+
+        const bookmarksRow = document.getElementById('export-bookmarks-row');
+        const bookmarksChk = document.getElementById('export-bookmarks-chk');
+        const bookmarksHint = document.getElementById('export-bookmarks-hint');
+
+        const passwordBlock = document.getElementById('export-password-block');
+        const redactChk = document.getElementById('export-redact-blur-chk');
+        const redactHint = document.getElementById('export-redact-hint');
+
+        const metaAccordion = document.getElementById('export-metadata-accordion');
+        const stripMetaChk = document.getElementById('export-strip-meta-chk');
+        const metaFields = document.getElementById('export-meta-fields');
+
+        const scopeAllBtn = document.getElementById('export-scope-all');
+        const scopeSelBtn = document.getElementById('export-scope-selected');
+        const scopeAllCount = document.getElementById('export-scope-all-count');
+        const scopeSelCount = document.getElementById('export-scope-selected-count');
+
+        if (readInputs) {
+            if (modeSelect) exportPrefs.mode = modeSelect.value;
+            if (zipChk) exportPrefs.zipOutput = zipChk.checked;
+            if (imageFormatSel) exportPrefs.imageFormat = imageFormatSel.value;
+            if (imageDpiPresetSel) exportPrefs.imageDpiPreset = imageDpiPresetSel.value;
+            if (imageCustomDpiInput) exportPrefs.imageCustomDpi = parseInt(imageCustomDpiInput.value, 10) || 200;
+            if (imageQualityInput) exportPrefs.imageQuality = parseInt(imageQualityInput.value, 10) || 90;
+            if (pageSizeSel) exportPrefs.pageSize = pageSizeSel.value;
+            if (compPresetSel) exportPrefs.compressionPreset = compPresetSel.value;
+            if (triggerDpiInput) exportPrefs.triggerDpi = parseInt(triggerDpiInput.value, 10) || 300;
+            if (targetDpiInput) exportPrefs.targetDpi = parseInt(targetDpiInput.value, 10) || 150;
+            if (jpegQualityInput) exportPrefs.jpegQuality = parseInt(jpegQualityInput.value, 10) || 85;
+            if (bookmarksChk && !bookmarksChk.disabled) exportPrefs.bookmarks = bookmarksChk.checked;
+            if (redactChk) exportPrefs.redactBlur = redactChk.checked;
+            if (stripMetaChk) exportPrefs.stripMetadata = stripMetaChk.checked;
+            state.resizeToFit = exportPrefs.pageSize !== 'original';
+            saveExportPrefs();
+        }
+
+        // Scope counts & buttons
+        const allData = collectExportScopeData('all');
+        const selData = collectExportScopeData('selected');
+        const activeData = exportScope === 'selected' && selData.pages.length > 0 ? selData : allData;
+        if (exportScope === 'selected' && selData.pages.length === 0) exportScope = 'all';
+
+        if (scopeAllCount) scopeAllCount.textContent = `(${allData.pages.length} ${allData.pages.length === 1 ? 'page' : 'pages'})`;
+        if (scopeSelCount) scopeSelCount.textContent = `(${selData.pages.length} ${selData.pages.length === 1 ? 'page' : 'pages'})`;
+        if (scopeSelBtn) scopeSelBtn.disabled = selData.pages.length === 0;
+        if (scopeAllBtn) scopeAllBtn.classList.toggle('active', exportScope === 'all');
+        if (scopeSelBtn) scopeSelBtn.classList.toggle('active', exportScope === 'selected');
+
+        // Batch eligibility
+        const multiGroups = activeData.topLevelGroupCount > 1;
+        if (batchOption) batchOption.disabled = !multiGroups;
+        if (!multiGroups && modeSelect && modeSelect.value === 'batch') {
+            modeSelect.value = 'merge';
+            exportPrefs.mode = 'merge';
+            saveExportPrefs();
+        }
+        if (batchWarning) batchWarning.classList.toggle('hidden', multiGroups);
+
+        const mode = modeSelect ? modeSelect.value : 'merge';
+        const isImages = mode === 'images';
+        const isMultiFile = mode === 'batch' || mode === 'split' || mode === 'images';
+
+        if (zipRow) zipRow.classList.toggle('hidden', !isMultiFile);
+        if (imageOptions) imageOptions.classList.toggle('hidden', !isImages);
+        if (pdfOptions) pdfOptions.classList.toggle('hidden', isImages);
+        if (passwordBlock) passwordBlock.classList.toggle('hidden', isImages);
+        if (metaAccordion) metaAccordion.classList.toggle('hidden', isImages);
+
+        // Image sub-options
+        if (imageCustomDpiRow && imageDpiPresetSel) {
+            imageCustomDpiRow.classList.toggle('hidden', imageDpiPresetSel.value !== 'custom');
+        }
+        if (imageQualityRow && imageFormatSel) {
+            const showQual = imageFormatSel.value === 'jpg' || imageFormatSel.value === 'webp';
+            imageQualityRow.classList.toggle('hidden', !showQual);
+        }
+        if (imageQualityVal && imageQualityInput) {
+            imageQualityVal.textContent = `${imageQualityInput.value}%`;
+        }
+
+        // Page sizing sub-options
+        const pageSize = pageSizeSel ? pageSizeSel.value : 'original';
+        if (fitModePanel) fitModePanel.classList.toggle('hidden', pageSize === 'original');
+        if (fitWidthBtn) fitWidthBtn.classList.toggle('active', exportPrefs.fitMode !== 'sheet');
+        if (fitSheetBtn) fitSheetBtn.classList.toggle('active', exportPrefs.fitMode === 'sheet');
+        if (fitModeHint) {
+            fitModeHint.textContent = exportPrefs.fitMode === 'sheet'
+                ? 'Centers each page onto a uniform sheet (auto-matching portrait/landscape) for clean printing.'
+                : 'Scales every page to the target width while preserving its original aspect ratio.';
+        }
+
+        // Compression sub-options
+        const compPreset = compPresetSel ? compPresetSel.value : 'none';
+        if (customCompPanel) customCompPanel.classList.toggle('hidden', compPreset !== 'custom');
+
+        // Bookmarks (Merge mode)
+        if (bookmarksRow) bookmarksRow.classList.toggle('hidden', mode !== 'merge');
+        if (bookmarksChk) {
+            if (!multiGroups) {
+                bookmarksChk.disabled = true;
+                bookmarksChk.checked = false;
+                if (bookmarksHint) bookmarksHint.textContent = 'Available when merging 2+ top-level files or groups.';
+            } else {
+                bookmarksChk.disabled = false;
+                bookmarksChk.checked = !!exportPrefs.bookmarks;
+                if (bookmarksHint) bookmarksHint.textContent = 'Preserves existing source PDF bookmarks nested underneath.';
+            }
+        }
+
+        // Blur redaction hint
+        if (redactHint) {
+            if (activeData.blurCount > 0) {
+                redactHint.textContent = `${activeData.blurCount} blurred ${activeData.blurCount === 1 ? 'region' : 'regions'} detected in scope — underlying PDF text & pixels will be permanently removed.`;
+            } else {
+                redactHint.textContent = 'Destroys underlying PDF text and pixels under Blur annotations before placing the mosaic.';
+            }
+        }
+
+        // Metadata strip state
+        const stripMeta = stripMetaChk ? stripMetaChk.checked : false;
+        if (metaFields) {
+            metaFields.classList.toggle('opacity-40', stripMeta);
+            metaFields.classList.toggle('pointer-events-none', stripMeta);
+            metaFields.querySelectorAll('input').forEach(inp => { inp.disabled = stripMeta; });
+        }
+
+        // Primary button label
+        const exportBtnLabel = document.getElementById('btn-final-export-label');
+        if (exportBtnLabel) {
+            const zipOn = isMultiFile && zipChk && zipChk.checked;
+            if (zipOn) exportBtnLabel.textContent = 'Export ZIP';
+            else if (mode === 'merge') exportBtnLabel.textContent = 'Export PDF';
+            else if (mode === 'batch') exportBtnLabel.textContent = 'Export Batch PDFs';
+            else if (mode === 'split') exportBtnLabel.textContent = 'Split into PDFs';
+            else if (mode === 'images') {
+                const fmt = (imageFormatSel?.value || 'png').toUpperCase();
+                exportBtnLabel.textContent = `Export ${fmt}s`;
+            }
+        }
+
+        updateExportAccordionBadges();
+    }
+
+    window.onExportOptionChange = function () {
+        syncExportModalUI(true);
+    };
+
     window.exportPdf = function () {
         if (state.items.length === 0) return;
 
-        // Show modal instead of instant export
-        const exportModal = document.getElementById('export-modal');
-        const batchOption = document.getElementById('export-batch-option');
-        const batchWarning = document.getElementById('batch-warning');
-        const exportModeSelect = document.getElementById('export-mode');
-
-        // Check if batch is allowed (needs > 1 top-level item)
-        const multiItems = state.items.length > 1;
-        batchOption.disabled = !multiItems;
-        if (!multiItems && exportModeSelect.value === 'batch') {
-            exportModeSelect.value = 'merge';
+        // Flush any unsaved annotations in viewer so blur counts & exports are current
+        if (state.viewer.isOpen && typeof window.saveCurrentPageAnnotations === 'function') {
+            window.saveCurrentPageAnnotations();
         }
-        batchWarning.classList.toggle('hidden', multiItems);
-        toggleExportModeSettings();
 
-        // Ensure optimization settings panel state is synchronized with the checkbox on modal open
-        window.toggleOptimizeSettings();
+        // Default to 'all' on open so clicking an item to rotate/preview never causes accidental partial exports
+        exportScope = 'all';
 
-        exportModal.classList.remove('hidden');
-    }
+        // Populate controls from persisted non-sensitive preferences
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
+
+        setVal('export-mode', exportPrefs.mode || 'merge');
+        setChk('export-zip-chk', exportPrefs.zipOutput);
+        setVal('export-image-format', exportPrefs.imageFormat || 'png');
+        setVal('export-image-dpi-preset', exportPrefs.imageDpiPreset || '150');
+        setVal('export-image-custom-dpi', exportPrefs.imageCustomDpi || 200);
+        setVal('export-image-quality', exportPrefs.imageQuality || 90);
+        setVal('export-page-size', exportPrefs.pageSize || 'original');
+        setVal('export-compression-preset', exportPrefs.compressionPreset || 'none');
+        setVal('opt-trigger-dpi', exportPrefs.triggerDpi || 300);
+        setVal('opt-target-dpi', exportPrefs.targetDpi || 150);
+        setVal('opt-jpeg-quality', exportPrefs.jpegQuality || 85);
+        setChk('export-bookmarks-chk', exportPrefs.bookmarks);
+        setChk('export-redact-blur-chk', exportPrefs.redactBlur);
+        setChk('export-strip-meta-chk', exportPrefs.stripMetadata);
+
+        // Always clear password input and hide password on modal open (never persisted)
+        const pwdInput = document.getElementById('export-password');
+        const pwdEye = document.getElementById('export-password-eye');
+        if (pwdInput) { pwdInput.value = ''; pwdInput.type = 'password'; }
+        if (pwdEye) pwdEye.className = 'fas fa-eye text-xs';
+
+        // Keep accordions collapsed by default on open
+        setAccordionOpen('security', false);
+        setAccordionOpen('metadata', false);
+
+        syncExportModalUI(false);
+        dom.exportModal.classList.remove('hidden');
+    };
 
     window.closeExportModal = function () {
-        document.getElementById('export-modal').classList.add('hidden');
-    }
+        if (dom.exportModal) dom.exportModal.classList.add('hidden');
+    };
 
-    window.toggleExportModeSettings = function () {
-        const mode = document.getElementById('export-mode').value;
-        const formatSelect = document.getElementById('export-format');
-        // Any specific UI changes based on mode can go here
-    }
+    window.closeExportSummaryModal = function () {
+        if (dom.exportSummaryModal) dom.exportSummaryModal.classList.add('hidden');
+    };
 
-    window.toggleOptimizeSettings = function () {
-        const isOpt = document.getElementById('export-optimize-chk').checked;
-        const panel = document.getElementById('optimize-settings-panel');
-        if (isOpt) {
-            panel.classList.remove('opacity-50', 'pointer-events-none');
-        } else {
-            panel.classList.add('opacity-50', 'pointer-events-none');
+    window.toggleSummaryReportDetails = function () {
+        const list = document.getElementById('summary-report-list');
+        const chevron = document.getElementById('summary-report-chevron');
+        if (!list || !chevron) return;
+        const opening = list.classList.contains('hidden');
+        list.classList.toggle('hidden', !opening);
+        chevron.style.transform = opening ? 'rotate(180deg)' : '';
+    };
+
+    window.openExportedPath = async function () {
+        if (!isElectron || !lastExportResultInfo || !lastExportResultInfo.outputPath) return;
+        const res = await ipcRenderer.invoke('open-path', lastExportResultInfo.outputPath);
+        if (res && !res.success) {
+            showToast('Could not open exported item');
         }
+    };
+
+    window.showExportedInFolder = async function () {
+        if (!isElectron || !lastExportResultInfo || !lastExportResultInfo.outputPath) return;
+        const res = await ipcRenderer.invoke('show-item-in-folder', {
+            targetPath: lastExportResultInfo.outputPath,
+            isDirectory: !!lastExportResultInfo.isDirectory
+        });
+        if (res && !res.success) {
+            showToast('Could not open folder');
+        }
+    };
+
+    function showExportSummaryModal(result, savePath, exportOptions) {
+        const report = result.report || {};
+        const stats = report.stats || {};
+        const fixes = Array.isArray(report.fixes) ? report.fixes : [];
+        const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+        const errors = Array.isArray(report.errors) ? report.errors : [];
+        const failedFiles = Array.isArray(result.failedFiles) ? result.failedFiles : [];
+
+        const hasIssues = failedFiles.length > 0 || errors.length > 0;
+        const hasWarnings = warnings.length > 0;
+
+        const isDirectory = !!stats.isDirectory;
+        lastExportResultInfo = { outputPath: savePath, isDirectory };
+
+        // Header icon & title
+        const iconBg = document.getElementById('summary-icon-bg');
+        const icon = document.getElementById('summary-icon');
+        const titleEl = document.getElementById('summary-title');
+        const pathEl = document.getElementById('summary-path');
+
+        if (hasIssues) {
+            iconBg.className = 'w-11 h-11 rounded-full bg-amber-500/15 text-amber-500 flex items-center justify-center flex-shrink-0';
+            icon.className = 'fas fa-exclamation-triangle text-lg';
+            titleEl.textContent = 'Completed with Issues';
+        } else {
+            iconBg.className = 'w-11 h-11 rounded-full bg-green-500/15 text-green-500 flex items-center justify-center flex-shrink-0';
+            icon.className = 'fas fa-check text-lg';
+            titleEl.textContent = 'Export Complete';
+        }
+
+        if (pathEl) {
+            pathEl.textContent = savePath || '';
+            pathEl.title = savePath || '';
+        }
+
+        // Output stat text
+        const filesCreated = stats.filesCreated || 0;
+        const pagesExported = stats.pagesExported || 0;
+        const mode = stats.mode || exportOptions.mode || 'merge';
+        let outputSummary = '';
+        if (mode === 'images') {
+            const fmt = (stats.imageFormat || exportOptions.imageFormat || 'png').toUpperCase();
+            outputSummary = `${filesCreated} ${fmt}${filesCreated === 1 ? '' : 's'}${stats.zipOutput ? ' (ZIP)' : ''}`;
+        } else if (mode === 'merge') {
+            outputSummary = `1 PDF · ${pagesExported} ${pagesExported === 1 ? 'page' : 'pages'}`;
+        } else {
+            outputSummary = `${filesCreated} PDF${filesCreated === 1 ? '' : 's'} · ${pagesExported} ${pagesExported === 1 ? 'page' : 'pages'}${stats.zipOutput ? ' (ZIP)' : ''}`;
+        }
+        document.getElementById('summary-stat-output').textContent = outputSummary;
+
+        // Size stat
+        const totalBytes = stats.totalOutputBytes || 0;
+        document.getElementById('summary-stat-size').textContent = formatFileSize(totalBytes);
+
+        // Compression savings card
+        const savedCard = document.getElementById('summary-stat-saved-card');
+        const savedLabel = document.getElementById('summary-stat-saved-label');
+        const savedVal = document.getElementById('summary-stat-saved-val');
+        const imgsOpt = stats.imagesOptimized || 0;
+        const bytesSaved = stats.bytesSaved || 0;
+
+        if (imgsOpt > 0 || bytesSaved > 0) {
+            savedLabel.textContent = `${imgsOpt} ${imgsOpt === 1 ? 'image' : 'images'} compressed`;
+            if (bytesSaved > 0) {
+                const denom = totalBytes + bytesSaved;
+                const pct = denom > 0 ? Math.round((bytesSaved / denom) * 100) : 0;
+                savedVal.textContent = pct > 0
+                    ? `-${pct}% (${formatFileSize(bytesSaved)} saved)`
+                    : `${formatFileSize(bytesSaved)} saved`;
+            } else {
+                savedVal.textContent = 'Optimized';
+            }
+            savedCard.classList.remove('hidden');
+        } else {
+            savedCard.classList.add('hidden');
+        }
+
+        // Feature badges
+        const badgesEl = document.getElementById('summary-badges');
+        badgesEl.innerHTML = '';
+        const badges = [];
+        if (stats.encrypted) badges.push({ icon: 'fa-lock', text: 'AES-256 Protected' });
+        if (stats.bookmarksCreated > 0) badges.push({ icon: 'fa-bookmark', text: `${stats.bookmarksCreated} Bookmarks` });
+        if (stats.redactedRegions > 0) badges.push({ icon: 'fa-eraser', text: `${stats.redactedRegions} Redacted` });
+        if (stats.metadataStripped) badges.push({ icon: 'fa-user-secret', text: 'Metadata Stripped' });
+        if (stats.zipOutput) badges.push({ icon: 'fa-file-archive', text: 'ZIP Archive' });
+
+        if (badges.length > 0) {
+            badges.forEach(b => {
+                const pill = document.createElement('span');
+                pill.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-container)] border border-[var(--border)] text-[var(--text-sub)]';
+                const ic = document.createElement('i');
+                ic.className = `fas ${b.icon} text-[10px] text-orange-500`;
+                const txt = document.createElement('span');
+                txt.textContent = b.text;
+                pill.appendChild(ic);
+                pill.appendChild(txt);
+                badgesEl.appendChild(pill);
+            });
+            badgesEl.classList.remove('hidden');
+        } else {
+            badgesEl.classList.add('hidden');
+        }
+
+        // Expandable report list
+        const reportWrapper = document.getElementById('summary-report-wrapper');
+        const reportToggleLabel = document.getElementById('summary-report-toggle-label');
+        const reportList = document.getElementById('summary-report-list');
+        const reportChevron = document.getElementById('summary-report-chevron');
+
+        reportList.innerHTML = '';
+        const appendRow = (iconClass, text) => {
+            const row = document.createElement('div');
+            row.className = 'report-item text-xs';
+            const iEl = document.createElement('i');
+            iEl.className = iconClass;
+            const spanEl = document.createElement('span');
+            spanEl.textContent = text;
+            row.appendChild(iEl);
+            row.appendChild(spanEl);
+            reportList.appendChild(row);
+        };
+
+        failedFiles.forEach(f => appendRow('fas fa-times-circle report-icon-err', `Skipped file: ${f}`));
+        errors.forEach(err => appendRow('fas fa-times-circle report-icon-err', err));
+        warnings.forEach(w => appendRow('fas fa-exclamation-triangle report-icon-warn', w));
+        fixes.forEach(fx => appendRow('fas fa-check-circle report-icon-fix', fx));
+
+        const totalEntries = failedFiles.length + errors.length + warnings.length + fixes.length;
+        if (totalEntries > 0) {
+            const issueCount = failedFiles.length + errors.length + warnings.length;
+            reportToggleLabel.textContent = issueCount > 0
+                ? `Export Details (${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}, ${fixes.length} applied)`
+                : `Export Details (${fixes.length} applied)`;
+            reportWrapper.classList.remove('hidden');
+
+            const autoExpand = hasIssues || hasWarnings;
+            reportList.classList.toggle('hidden', !autoExpand);
+            reportChevron.style.transform = autoExpand ? 'rotate(180deg)' : '';
+        } else {
+            reportWrapper.classList.add('hidden');
+        }
+
+        // Action buttons
+        const openBtn = document.getElementById('summary-open-btn');
+        const openLabel = document.getElementById('summary-open-label');
+        const folderBtn = document.getElementById('summary-folder-btn');
+        if (openLabel) openLabel.textContent = isDirectory ? 'Open Folder' : 'Open File';
+        if (folderBtn) folderBtn.classList.toggle('hidden', isDirectory || !isElectron);
+        if (openBtn) openBtn.classList.toggle('hidden', !isElectron);
+
+        dom.exportSummaryModal.classList.remove('hidden');
+        const doneBtn = document.getElementById('summary-done-btn');
+        if (doneBtn) doneBtn.focus();
     }
 
     window.triggerFinalExport = async function () {
         if (state.items.length === 0) return;
+
+        if (state.viewer.isOpen && typeof window.saveCurrentPageAnnotations === 'function') {
+            window.saveCurrentPageAnnotations();
+        }
+
+        const scopeData = collectExportScopeData(exportScope);
+        if (scopeData.pages.length === 0) {
+            showToast('No pages in selected export scope');
+            return;
+        }
+
         const btn = document.getElementById('btn-final-export');
         const originalBtnText = btn.innerHTML;
 
-        // Gather options
+        const mode = document.getElementById('export-mode').value;
+        const zipOutput = ['batch', 'split', 'images'].includes(mode) && document.getElementById('export-zip-chk').checked;
+        const imageFormat = document.getElementById('export-image-format').value || 'png';
+        const imageDpiPreset = document.getElementById('export-image-dpi-preset').value || '150';
+        const imageDpi = imageDpiPreset === 'custom'
+            ? (parseInt(document.getElementById('export-image-custom-dpi').value, 10) || 200)
+            : (parseInt(imageDpiPreset, 10) || 150);
+        const imageQuality = parseInt(document.getElementById('export-image-quality').value, 10) || 90;
+
+        const pageSize = document.getElementById('export-page-size').value || 'original';
+        const compressionPreset = document.getElementById('export-compression-preset').value || 'none';
+        const bookmarksChk = document.getElementById('export-bookmarks-chk');
+        const bookmarks = mode === 'merge' && bookmarksChk && !bookmarksChk.disabled && bookmarksChk.checked;
+        const password = mode === 'images' ? '' : (document.getElementById('export-password')?.value || '');
+        const redactBlur = document.getElementById('export-redact-blur-chk')?.checked ?? true;
+
         const exportOptions = {
-            mode: document.getElementById('export-mode').value,
-            format: document.getElementById('export-format')?.value || 'pdf',
-            optimize: document.getElementById('export-optimize-chk').checked,
-            triggerDpi: parseInt(document.getElementById('opt-trigger-dpi').value) || 300,
-            targetDpi: parseInt(document.getElementById('opt-target-dpi').value) || 150
+            mode,
+            zipOutput,
+            imageFormat,
+            imageDpi,
+            imageQuality,
+            pageSize,
+            fitMode: exportPrefs.fitMode || 'width',
+            compressionPreset,
+            optimize: compressionPreset !== 'none',
+            triggerDpi: parseInt(document.getElementById('opt-trigger-dpi').value, 10) || 300,
+            targetDpi: parseInt(document.getElementById('opt-target-dpi').value, 10) || 150,
+            jpegQuality: parseInt(document.getElementById('opt-jpeg-quality').value, 10) || 85,
+            bookmarks,
+            password,
+            redactBlur
         };
+
+        const stripMeta = document.getElementById('export-strip-meta-chk')?.checked ?? false;
+        const metadata = stripMeta
+            ? { strip: true }
+            : {
+                strip: false,
+                title: (document.getElementById('export-meta-title')?.value || '').trim(),
+                author: (document.getElementById('export-meta-author')?.value || '').trim(),
+                subject: (document.getElementById('export-meta-subject')?.value || '').trim(),
+                keywords: (document.getElementById('export-meta-keywords')?.value || '').trim()
+            };
 
         if (isElectron) {
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
             btn.disabled = true;
             try {
-                // If batch mode, pick a folder. If merge mode, pick a file.
-                // We'll tell main.js to show the right dialog.
-                let savePath = await ipcRenderer.invoke('save-file-dialog', { mode: exportOptions.mode });
+                let defaultName = 'combined_document.pdf';
+                if (mode === 'merge' && scopeData.topLevelGroupCount === 1 && scopeData.pages[0]?.parentName) {
+                    const base = scopeData.pages[0].parentName.replace(/\.[^.]+$/, '');
+                    defaultName = `${base}_exported.pdf`;
+                } else if (zipOutput) {
+                    defaultName = mode === 'images' ? 'exported_images.zip' : (mode === 'split' ? 'split_pages.zip' : 'batch_export.zip');
+                }
 
-                // Handle Electron dialog result object if returned directly
+                const isFolderDialog = ['batch', 'split', 'images'].includes(mode) && !zipOutput;
+                let savePath = await ipcRenderer.invoke('save-file-dialog', {
+                    mode,
+                    zipOutput,
+                    defaultName
+                });
+
                 if (savePath && typeof savePath === 'object' && 'canceled' in savePath) {
                     if (savePath.canceled) return;
-                    savePath = exportOptions.mode === 'batch' ? savePath.filePaths[0] : savePath.filePath;
+                    savePath = isFolderDialog ? savePath.filePaths[0] : savePath.filePath;
                 }
 
                 if (!savePath) return; // Canceled dialog
 
                 const exportList = [];
-                state.items.forEach(item => {
-                    if (item.pages) {
-                        item.pages.forEach(p => {
-                            exportList.push({
-                                path: p.path,
-                                originalIndex: p.originalIndex,
-                                rot: p.rot,
-                                type: p.type,
-                                parentName: item.name,
-                                id: p.id
-                            });
-                        });
+                const annotationOverlays = {};
+                scopeData.pages.forEach(({ page: p, parentName, parentId }) => {
+                    exportList.push({
+                        path: p.path,
+                        originalIndex: p.originalIndex,
+                        rot: p.rot,
+                        type: p.type,
+                        parentName,
+                        parentId,
+                        id: p.id
+                    });
+                    if (p.annotationData) {
+                        annotationOverlays[p.id] = p.annotationData;
                     }
                 });
 
-                // Collect annotation overlays for all pages
-                if (state.viewer.isOpen && typeof window.saveCurrentPageAnnotations === 'function') {
-                    window.saveCurrentPageAnnotations();
-                }
-                let annotationOverlays = {};
-                state.items.forEach(item => {
-                    if (item.pages) {
-                        item.pages.forEach(p => {
-                            if (p.annotationData) {
-                                annotationOverlays[p.id] = p.annotationData;
-                            }
-                        });
-                    }
-                });
+                // Clear password field immediately after capturing it
+                const pwdInput = document.getElementById('export-password');
+                if (pwdInput) pwdInput.value = '';
 
-                const metadata = {
-                    title: document.getElementById('meta-title').value,
-                    author: document.getElementById('meta-author').value
-                };
-
-                // Close modal
                 closeExportModal();
 
-                // Show a spinning overall status in the UI
                 const mainExportBtn = document.getElementById('export-btn');
                 mainExportBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                 mainExportBtn.disabled = true;
@@ -1180,30 +1755,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     items: exportList,
                     outputPath: savePath,
                     metadata,
-                    resizeToFit: state.resizeToFit,
+                    resizeToFit: pageSize !== 'original',
                     exportOptions,
-                    annotationOverlay: annotationOverlays // pass annotation image overlays to backend
+                    annotationOverlay: annotationOverlays
                 });
 
                 if (result.success) {
-                    let hasIssues = false;
-                    let msg = '';
-                    if (result.failedFiles && result.failedFiles.length > 0) {
-                        msg += `The following files were skipped due to errors:\n${result.failedFiles.map(f => '• ' + f).join('\n')}\n\n`;
-                        hasIssues = true;
-                    }
-                    if (result.report && result.report.errors && result.report.errors.length > 0) {
-                        msg += `Annotation Errors:\n${result.report.errors.map(e => '• ' + e).join('\n')}\n\n`;
-                        hasIssues = true;
-                    }
-
-                    if (hasIssues) {
-                        showMessageModal('Completed with Issues', msg.trim(), true);
-                    } else {
-                        showMessageModal('Success', 'File(s) saved successfully.', false);
-                    }
+                    showExportSummaryModal(result, savePath, exportOptions);
+                } else {
+                    showMessageModal('Error', result.error || 'Export failed.', true);
                 }
-                else showMessageModal('Error', result.error, true);
 
                 mainExportBtn.innerHTML = '<i class="fas fa-download transition-transform duration-300 hover:scale-110"></i>';
                 mainExportBtn.disabled = false;
@@ -1219,9 +1780,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } else {
             closeExportModal();
-            showMessageModal('Browser Preview', "Export is simulated in browser preview.", false);
+            showMessageModal('Browser Preview', 'Export is simulated in browser preview.', false);
         }
-    }
+    };
 
     // --- UI ACTIONS ---
     window.toggleSettings = function () {
@@ -3392,8 +3953,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Initial load
-    document.getElementById('resize-chk').checked = state.resizeToFit;
-    document.getElementById('keep-expanded-chk').checked = state.keepExpanded;
+    const keepExpChk = document.getElementById('keep-expanded-chk');
+    if (keepExpChk) keepExpChk.checked = state.keepExpanded;
     if (!state.items) state.items = [];
 
     if (state.items.length === 0) {

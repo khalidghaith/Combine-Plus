@@ -102,30 +102,18 @@
         <!-- Settings Modal -->
         <div id="settings-modal"
             class="absolute top-16 left-40 w-80 bg-[var(--bg-secondary)] border border-[var(--border)] shadow-xl rounded-xl p-4 z-50 hidden">
-            <h3 class="font-bold mb-3 border-b border-[var(--border)] pb-2">PDF Metadata</h3>
-            <div class="space-y-3">
-                <div>
-                    <label class="text-xs font-semibold text-[var(--text-sub)]">Title</label>
-                    <input type="text" id="meta-title"
-                        class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm">
-                </div>
-                <div>
-                    <label class="text-xs font-semibold text-[var(--text-sub)]">Author</label>
-                    <input type="text" id="meta-author"
-                        class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm">
-                </div>
-                <div class="pt-2 border-t border-[var(--border)] space-y-2">
-                    <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" id="keep-expanded-chk" onchange="toggleKeepExpanded()"
-                            class="rounded text-teal-500">
-                        <span class="text-sm">Keep folders expanded</span>
-                    </label>
-                    <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" id="auto-annotate-paste-chk" onchange="toggleAutoAnnotatePaste()"
-                            class="rounded text-orange-500">
-                        <span class="text-sm">Auto-open pasted screenshots in Annotate mode</span>
-                    </label>
-                </div>
+            <h3 class="font-bold mb-3 border-b border-[var(--border)] pb-2">Preferences</h3>
+            <div class="space-y-2.5">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="keep-expanded-chk" onchange="toggleKeepExpanded()"
+                        class="rounded text-teal-500">
+                    <span class="text-sm">Keep folders expanded</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="auto-annotate-paste-chk" onchange="toggleAutoAnnotatePaste()"
+                        class="rounded text-orange-500">
+                    <span class="text-sm">Auto-open pasted screenshots in Annotate mode</span>
+                </label>
             </div>
         </div>
 
@@ -209,78 +197,369 @@
 
         <!-- Export Options Modal -->
         <div id="export-modal"
-            class="modal-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-black/50 hidden">
+            onclick="if (event.target === this) closeExportModal()"
+            class="modal-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 hidden">
             <div
-                class="modal-content bg-[var(--bg-secondary)] border border-[var(--border)] shadow-2xl rounded-xl p-6 w-[400px] max-w-full">
-                <div class="flex items-center gap-4 mb-4">
-                    <div
-                        class="w-10 h-10 rounded-full bg-orange-100 text-orange-500 flex items-center justify-center flex-shrink-0">
-                        <i class="fas fa-file-export text-lg"></i>
+                class="modal-content bg-[var(--bg-secondary)] border border-[var(--border)] shadow-2xl rounded-xl w-[460px] max-w-full max-h-[88vh] flex flex-col overflow-hidden">
+                <!-- Header -->
+                <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-[var(--border)] shrink-0">
+                    <div class="flex items-center gap-3">
+                        <div
+                            class="w-10 h-10 rounded-full bg-orange-500/15 text-orange-500 flex items-center justify-center flex-shrink-0">
+                            <i class="fas fa-file-export text-lg"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-base font-bold leading-tight">Export Options</h3>
+                            <p class="text-xs text-[var(--text-sub)]">Configure format, layout, and security.</p>
+                        </div>
                     </div>
-                    <div>
-                        <h3 class="text-lg font-bold text-[var(--color)]">Export Options</h3>
-                        <p class="text-xs text-[var(--text-sub)]">Configure how you want to save the output.</p>
-                    </div>
+                    <button onclick="closeExportModal()" title="Close (Esc)"
+                        class="w-7 h-7 rounded-lg hover:bg-[var(--hover-bg)] text-[var(--text-sub)] flex items-center justify-center transition-colors">
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
                 </div>
 
-                <div class="space-y-4">
-                    <!-- Export Mode -->
+                <!-- Scrollable Body -->
+                <div class="px-6 py-4 space-y-4 overflow-y-auto flex-1">
+                    <!-- Export Scope -->
                     <div>
-                        <label class="text-xs font-semibold text-[var(--text-sub)] mb-1 block">Export Mode</label>
-                        <select id="export-mode"
-                            class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer"
-                            onchange="toggleExportModeSettings()">
-                            <option value="merge">Merge into single PDF</option>
-                            <option value="batch" id="export-batch-option">Export as separate files (Batch)</option>
-                        </select>
-                        <p id="batch-warning" class="text-[10px] text-orange-500 mt-1 hidden">Batch export requires
-                            multiple source files.</p>
+                        <label class="text-xs font-semibold text-[var(--text-sub)] mb-1.5 block">Export Scope</label>
+                        <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--bg-container)] border border-[var(--border)]">
+                            <button type="button" id="export-scope-all" onclick="setExportScope('all')"
+                                class="export-seg-btn active px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5">
+                                <span>All</span>
+                                <span id="export-scope-all-count" class="opacity-75 font-normal">(0 pages)</span>
+                            </button>
+                            <button type="button" id="export-scope-selected" onclick="setExportScope('selected')"
+                                class="export-seg-btn px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
+                                <span>Selected</span>
+                                <span id="export-scope-selected-count" class="opacity-75 font-normal">(0 pages)</span>
+                            </button>
+                        </div>
                     </div>
 
+                    <!-- Export Mode & ZIP -->
+                    <div>
+                        <label class="text-xs font-semibold text-[var(--text-sub)] mb-1.5 block">Export Mode</label>
+                        <select id="export-mode"
+                            class="w-full px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer focus:outline-none focus:border-orange-500"
+                            onchange="onExportOptionChange()">
+                            <option value="merge">Merge into single PDF</option>
+                            <option value="batch" id="export-batch-option">Batch by file / group (PDF)</option>
+                            <option value="split">Split into individual pages (PDF)</option>
+                            <option value="images">Export pages as Images</option>
+                        </select>
+                        <p id="batch-warning" class="text-[11px] text-orange-500 mt-1 hidden">
+                            Batch export requires 2+ top-level files or groups in scope.
+                        </p>
 
-
-                    <!-- Optimization Settings -->
-                    <div class="pt-4 border-t border-[var(--border)]">
-                        <label class="flex items-center gap-2 cursor-pointer mb-4">
-                            <input type="checkbox" id="resize-chk" onchange="toggleResizeSetting()"
-                                class="rounded text-orange-500">
-                            <span class="text-sm font-medium">Resize pages to fit width</span>
+                        <label id="export-zip-row" class="flex items-center gap-2 cursor-pointer mt-2.5 hidden">
+                            <input type="checkbox" id="export-zip-chk" onchange="onExportOptionChange()"
+                                class="rounded accent-orange-500">
+                            <span class="text-xs font-medium">Save as ZIP archive</span>
+                            <span class="text-[10px] text-[var(--text-sub)]">(single .zip instead of folder)</span>
                         </label>
+                    </div>
 
-                        <label class="flex items-center gap-2 cursor-pointer mb-2">
-                            <input type="checkbox" id="export-optimize-chk" onchange="toggleOptimizeSettings()"
-                                class="rounded text-orange-500">
-                            <span class="text-sm font-medium">Optimize PDF (Compress Images)</span>
-                        </label>
-
-                        <div id="optimize-settings-panel"
-                            class="grid grid-cols-2 gap-3 pl-6 opacity-50 pointer-events-none transition-opacity">
+                    <!-- Image Export Options (Images mode only) -->
+                    <div id="export-image-options" class="pt-3.5 border-t border-[var(--border)] space-y-3 hidden">
+                        <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Trigger
-                                    Resolution (DPI)</label>
-                                <input type="number" id="opt-trigger-dpi" value="300" min="50" max="1200"
-                                    class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm font-mono">
-                                <p class="text-[9px] text-[var(--text-sub)] leading-tight mt-0.5">Compress images above
-                                    this DPI.</p>
+                                <label class="text-xs font-semibold text-[var(--text-sub)] mb-1 block">Image Format</label>
+                                <select id="export-image-format" onchange="onExportOptionChange()"
+                                    class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer">
+                                    <option value="png">PNG (Lossless)</option>
+                                    <option value="jpg">JPG (Compact)</option>
+                                    <option value="webp">WebP (Modern)</option>
+                                </select>
                             </div>
                             <div>
-                                <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Target
-                                    Resolution (DPI)</label>
-                                <input type="number" id="opt-target-dpi" value="150" min="50" max="1200"
-                                    class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-sm font-mono">
-                                <p class="text-[9px] text-[var(--text-sub)] leading-tight mt-0.5">Downsample them to
-                                    this DPI.</p>
+                                <label class="text-xs font-semibold text-[var(--text-sub)] mb-1 block">Resolution (DPI)</label>
+                                <select id="export-image-dpi-preset" onchange="onExportOptionChange()"
+                                    class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer">
+                                    <option value="150">150 DPI (Standard)</option>
+                                    <option value="300">300 DPI (High Res)</option>
+                                    <option value="custom">Custom...</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="export-image-custom-dpi-row" class="hidden">
+                            <label class="text-[11px] font-semibold text-[var(--text-sub)] mb-1 block">Custom DPI (36–600)</label>
+                            <input type="number" id="export-image-custom-dpi" value="200" min="36" max="600"
+                                onchange="onExportOptionChange()"
+                                class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm font-mono">
+                        </div>
+
+                        <div id="export-image-quality-row" class="hidden">
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="text-xs font-semibold text-[var(--text-sub)]">Image Quality</label>
+                                <span id="export-image-quality-val" class="text-xs font-mono text-[var(--text-sub)]">90%</span>
+                            </div>
+                            <input type="range" id="export-image-quality" min="30" max="100" value="90"
+                                oninput="document.getElementById('export-image-quality-val').textContent = this.value + '%'"
+                                onchange="onExportOptionChange()"
+                                class="w-full accent-orange-500 cursor-pointer">
+                        </div>
+                    </div>
+
+                    <!-- PDF Options (Merge / Batch / Split modes) -->
+                    <div id="export-pdf-options" class="pt-3.5 border-t border-[var(--border)] space-y-3.5">
+                        <!-- Page Sizing -->
+                        <div>
+                            <label class="text-xs font-semibold text-[var(--text-sub)] mb-1 block">Page Sizing</label>
+                            <select id="export-page-size" onchange="onExportOptionChange()"
+                                class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer">
+                                <option value="original">Original (No Resize)</option>
+                                <option value="a4">A4 (210 × 297 mm)</option>
+                                <option value="letter">US Letter (8.5 × 11 in)</option>
+                                <option value="match_first">Match First Page</option>
+                            </select>
+
+                            <div id="export-fit-mode-panel" class="mt-2 hidden">
+                                <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--bg-container)] border border-[var(--border)]">
+                                    <button type="button" id="export-fit-width" onclick="setExportFitMode('width')"
+                                        class="export-seg-btn active px-2.5 py-1 rounded-md text-xs font-semibold transition-all">
+                                        Match Width
+                                    </button>
+                                    <button type="button" id="export-fit-sheet" onclick="setExportFitMode('sheet')"
+                                        class="export-seg-btn px-2.5 py-1 rounded-md text-xs font-semibold transition-all">
+                                        Fit to Sheet
+                                    </button>
+                                </div>
+                                <p id="export-fit-mode-hint" class="text-[10px] text-[var(--text-sub)] mt-1 leading-snug">
+                                    Scales every page to the target width while preserving aspect ratio.
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Image Compression Presets -->
+                        <div>
+                            <label class="text-xs font-semibold text-[var(--text-sub)] mb-1 block">Image Compression</label>
+                            <select id="export-compression-preset" onchange="onExportOptionChange()"
+                                class="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-sm cursor-pointer">
+                                <option value="none">None (Original Quality)</option>
+                                <option value="print">Print — 300 DPI, High Quality (Q90)</option>
+                                <option value="balanced">Balanced — 150 DPI, Good Quality (Q80)</option>
+                                <option value="web">Web / Email — 96 DPI, Compact (Q68)</option>
+                                <option value="custom">Custom...</option>
+                            </select>
+
+                            <div id="export-custom-compression-panel" class="grid grid-cols-3 gap-2.5 mt-2 hidden">
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Trigger DPI</label>
+                                    <input type="number" id="opt-trigger-dpi" value="300" min="36" max="1200"
+                                        onchange="onExportOptionChange()"
+                                        class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs font-mono">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Target DPI</label>
+                                    <input type="number" id="opt-target-dpi" value="150" min="36" max="1200"
+                                        onchange="onExportOptionChange()"
+                                        class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs font-mono">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">JPEG Quality</label>
+                                    <input type="number" id="opt-jpeg-quality" value="85" min="10" max="100"
+                                        onchange="onExportOptionChange()"
+                                        class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs font-mono">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Bookmarks (Merge mode) -->
+                        <div id="export-bookmarks-row">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input type="checkbox" id="export-bookmarks-chk" onchange="onExportOptionChange()"
+                                    class="rounded accent-orange-500">
+                                <span class="text-xs font-medium">Generate PDF bookmarks from file / group names</span>
+                            </label>
+                            <p id="export-bookmarks-hint" class="text-[10px] text-[var(--text-sub)] pl-5 mt-0.5 leading-snug">
+                                Preserves existing source PDF bookmarks nested underneath.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Collapsible Accordion: Security & Privacy -->
+                    <div id="export-security-accordion" class="rounded-lg border border-[var(--border)] overflow-hidden">
+                        <button type="button" onclick="toggleExportAccordion('security')"
+                            class="w-full px-3.5 py-2.5 flex items-center justify-between bg-[var(--bg-container)]/60 hover:bg-[var(--hover-bg)] transition-colors text-left">
+                            <span class="flex items-center gap-2 text-xs font-semibold">
+                                <i class="fas fa-shield-alt text-orange-500 w-3.5 text-center"></i>
+                                <span>Security &amp; Privacy</span>
+                                <span id="export-security-badge"
+                                    class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-500/15 text-orange-500"></span>
+                            </span>
+                            <i id="export-security-chevron" class="fas fa-chevron-down text-[10px] text-[var(--text-sub)] transition-transform duration-200"></i>
+                        </button>
+                        <div id="export-security-body" class="px-3.5 py-3 space-y-3 border-t border-[var(--border)] hidden">
+                            <div id="export-password-block">
+                                <label class="text-[11px] font-semibold text-[var(--text-sub)] mb-1 block">Open Password (AES-256)</label>
+                                <div class="relative flex items-center">
+                                    <input type="password" id="export-password" autocomplete="new-password"
+                                        placeholder="Optional — leave blank for no password"
+                                        oninput="updateExportAccordionBadges()"
+                                        class="w-full pl-2.5 pr-9 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-container)] text-xs focus:outline-none focus:border-orange-500">
+                                    <button type="button" onclick="toggleExportPasswordVisibility()" title="Show / Hide Password"
+                                        class="absolute right-2 text-[var(--text-sub)] hover:text-orange-500 transition-colors p-1">
+                                        <i id="export-password-eye" class="fas fa-eye text-xs"></i>
+                                    </button>
+                                </div>
+                                <p class="text-[10px] text-[var(--text-sub)] mt-1">
+                                    Required to view the exported PDF. Passwords are never saved.
+                                </p>
+                            </div>
+
+                            <div id="export-redact-block">
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" id="export-redact-blur-chk" checked
+                                        onchange="onExportOptionChange()"
+                                        class="rounded accent-orange-500">
+                                    <span class="text-xs font-medium">Permanently redact blurred areas</span>
+                                </label>
+                                <p id="export-redact-hint" class="text-[10px] text-[var(--text-sub)] pl-5 mt-0.5 leading-snug">
+                                    Destroys underlying PDF text and pixels under Blur annotations before placing the mosaic.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Collapsible Accordion: Document Metadata -->
+                    <div id="export-metadata-accordion" class="rounded-lg border border-[var(--border)] overflow-hidden">
+                        <button type="button" onclick="toggleExportAccordion('metadata')"
+                            class="w-full px-3.5 py-2.5 flex items-center justify-between bg-[var(--bg-container)]/60 hover:bg-[var(--hover-bg)] transition-colors text-left">
+                            <span class="flex items-center gap-2 text-xs font-semibold">
+                                <i class="fas fa-tags text-orange-500 w-3.5 text-center"></i>
+                                <span>Document Metadata</span>
+                                <span id="export-metadata-badge"
+                                    class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-500/15 text-orange-500"></span>
+                            </span>
+                            <i id="export-metadata-chevron" class="fas fa-chevron-down text-[10px] text-[var(--text-sub)] transition-transform duration-200"></i>
+                        </button>
+                        <div id="export-metadata-body" class="px-3.5 py-3 space-y-3 border-t border-[var(--border)] hidden">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input type="checkbox" id="export-strip-meta-chk" onchange="onExportOptionChange()"
+                                    class="rounded accent-orange-500">
+                                <span class="text-xs font-medium">Strip all metadata (for privacy)</span>
+                            </label>
+
+                            <div id="export-meta-fields" class="grid grid-cols-2 gap-2.5 transition-opacity">
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Title</label>
+                                    <input type="text" id="export-meta-title" placeholder="Document title"
+                                        oninput="updateExportAccordionBadges()"
+                                        class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Author</label>
+                                    <input type="text" id="export-meta-author" placeholder="Author name"
+                                        oninput="updateExportAccordionBadges()"
+                                        class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Subject</label>
+                                    <input type="text" id="export-meta-subject" placeholder="Subject"
+                                        oninput="updateExportAccordionBadges()"
+                                        class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-semibold text-[var(--text-sub)] mb-0.5 block">Keywords</label>
+                                    <input type="text" id="export-meta-keywords" placeholder="tag1, tag2"
+                                        oninput="updateExportAccordionBadges()"
+                                        class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-container)] text-xs">
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div class="flex justify-end gap-3 pt-5 mt-4 border-t border-[var(--border)]">
+                <!-- Footer -->
+                <div class="flex justify-end gap-2.5 px-6 py-3.5 border-t border-[var(--border)] bg-[var(--bg-secondary)] shrink-0">
                     <button onclick="closeExportModal()"
                         class="px-4 py-2 rounded-lg text-sm font-medium hover:bg-[var(--hover-bg)] text-[var(--text-sub)] transition-colors">Cancel</button>
                     <button onclick="triggerFinalExport()" id="btn-final-export"
                         class="px-4 py-2 rounded-lg text-sm font-medium bg-orange-500 hover:bg-orange-600 text-white shadow-md transition-colors gap-2 flex items-center">
-                        <i class="fas fa-save"></i> <span>Export</span>
+                        <i class="fas fa-save"></i> <span id="btn-final-export-label">Export PDF</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Export Summary Modal -->
+        <div id="export-summary-modal"
+            onclick="if (event.target === this) closeExportSummaryModal()"
+            class="modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-black/50 p-4 hidden">
+            <div
+                class="modal-content bg-[var(--bg-secondary)] border border-[var(--border)] shadow-2xl rounded-xl w-[460px] max-w-full max-h-[85vh] flex flex-col overflow-hidden">
+                <!-- Header -->
+                <div class="flex items-start gap-3.5 px-6 pt-5 pb-4">
+                    <div id="summary-icon-bg"
+                        class="w-11 h-11 rounded-full bg-green-500/15 text-green-500 flex items-center justify-center flex-shrink-0">
+                        <i id="summary-icon" class="fas fa-check text-lg"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <h3 id="summary-title" class="text-base font-bold leading-tight">Export Complete</h3>
+                        <p id="summary-path" class="text-xs text-[var(--text-sub)] truncate mt-0.5" title=""></p>
+                    </div>
+                    <button onclick="closeExportSummaryModal()" title="Close (Esc)"
+                        class="w-7 h-7 rounded-lg hover:bg-[var(--hover-bg)] text-[var(--text-sub)] flex items-center justify-center transition-colors shrink-0">
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
+                </div>
+
+                <!-- Body -->
+                <div class="px-6 pb-4 space-y-3 overflow-y-auto flex-1">
+                    <!-- Stat Cards -->
+                    <div id="summary-stats-grid" class="grid grid-cols-2 gap-2.5">
+                        <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-container)]/60 px-3 py-2.5">
+                            <div class="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-sub)]">Output</div>
+                            <div id="summary-stat-output" class="text-sm font-bold mt-0.5">—</div>
+                        </div>
+                        <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-container)]/60 px-3 py-2.5">
+                            <div class="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-sub)]">Total Size</div>
+                            <div id="summary-stat-size" class="text-sm font-bold mt-0.5">—</div>
+                        </div>
+                        <div id="summary-stat-saved-card"
+                            class="col-span-2 rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 flex items-center justify-between hidden">
+                            <span class="text-xs font-medium text-green-600 dark:text-green-400 flex items-center gap-1.5">
+                                <i class="fas fa-compress-arrows-alt text-[11px]"></i>
+                                <span id="summary-stat-saved-label">Images Optimized</span>
+                            </span>
+                            <span id="summary-stat-saved-val" class="text-xs font-bold text-green-600 dark:text-green-400"></span>
+                        </div>
+                    </div>
+
+                    <!-- Feature Badges -->
+                    <div id="summary-badges" class="flex flex-wrap gap-1.5 hidden"></div>
+
+                    <!-- Expandable Details / Report -->
+                    <div id="summary-report-wrapper" class="rounded-lg border border-[var(--border)] overflow-hidden hidden">
+                        <button type="button" onclick="toggleSummaryReportDetails()"
+                            class="w-full px-3 py-2 flex items-center justify-between bg-[var(--bg-container)]/60 hover:bg-[var(--hover-bg)] transition-colors text-xs font-semibold">
+                            <span id="summary-report-toggle-label">Export Details</span>
+                            <i id="summary-report-chevron" class="fas fa-chevron-down text-[10px] text-[var(--text-sub)] transition-transform duration-200"></i>
+                        </button>
+                        <div id="summary-report-list" class="px-3 py-2.5 space-y-1.5 max-h-44 overflow-y-auto border-t border-[var(--border)] hidden"></div>
+                    </div>
+                </div>
+
+                <!-- Footer Actions -->
+                <div class="flex items-center justify-between gap-2 px-6 py-3.5 border-t border-[var(--border)] bg-[var(--bg-secondary)] shrink-0">
+                    <div class="flex items-center gap-2">
+                        <button id="summary-open-btn" onclick="openExportedPath()"
+                            class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--bg-container)] hover:bg-[var(--hover-bg)] transition-colors flex items-center gap-1.5">
+                            <i class="fas fa-external-link-alt text-[11px] text-orange-500"></i>
+                            <span id="summary-open-label">Open File</span>
+                        </button>
+                        <button id="summary-folder-btn" onclick="showExportedInFolder()"
+                            class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--bg-container)] hover:bg-[var(--hover-bg)] transition-colors flex items-center gap-1.5">
+                            <i class="fas fa-folder-open text-[11px] text-[var(--text-sub)]"></i>
+                            <span>Show in Folder</span>
+                        </button>
+                    </div>
+                    <button id="summary-done-btn" onclick="closeExportSummaryModal()"
+                        class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-orange-500 hover:bg-orange-600 text-white shadow-sm transition-colors">
+                        Done
                     </button>
                 </div>
             </div>

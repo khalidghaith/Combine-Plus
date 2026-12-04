@@ -116,17 +116,64 @@ ipcMain.handle('select-files', async () => {
 });
 
 ipcMain.handle('save-file-dialog', async (event, options = {}) => {
-    if (options.mode === 'batch') {
+    const mode = options.mode || 'merge';
+    const zipOutput = !!options.zipOutput && ['batch', 'split', 'images'].includes(mode);
+
+    if (zipOutput) {
+        const defaultNames = {
+            batch: 'batch_export.zip',
+            split: 'split_pages.zip',
+            images: 'exported_images.zip'
+        };
+        return await dialog.showSaveDialog(mainWindow, {
+            title: 'Export ZIP Archive',
+            defaultPath: options.defaultName || defaultNames[mode] || 'combine_export.zip',
+            filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
+        });
+    }
+
+    if (mode === 'batch' || mode === 'split' || mode === 'images') {
+        const titles = {
+            batch: 'Export Batch PDFs (Select Folder)',
+            split: 'Split Pages into PDFs (Select Folder)',
+            images: 'Export Pages as Images (Select Folder)'
+        };
         return await dialog.showOpenDialog(mainWindow, {
-            title: 'Export Batch PDFs (Select Folder)',
+            title: titles[mode] || 'Select Output Folder',
             properties: ['openDirectory', 'createDirectory']
         });
-    } else {
-        return await dialog.showSaveDialog({
-            title: 'Export Combined PDF',
-            defaultPath: 'combined_document.pdf',
-            filters: [{ name: 'PDF Files', extensions: ['pdf'] }]
-        });
+    }
+
+    return await dialog.showSaveDialog(mainWindow, {
+        title: 'Export Combined PDF',
+        defaultPath: options.defaultName || 'combined_document.pdf',
+        filters: [{ name: 'PDF Files', extensions: ['pdf'] }]
+    });
+});
+
+ipcMain.handle('open-path', async (event, targetPath) => {
+    if (!targetPath) return { success: false, error: 'No path provided' };
+    try {
+        const err = await shell.openPath(targetPath);
+        if (err) return { success: false, error: err };
+        return { success: true };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
+});
+
+ipcMain.handle('show-item-in-folder', async (event, { targetPath, isDirectory }) => {
+    if (!targetPath) return { success: false, error: 'No path provided' };
+    try {
+        if (isDirectory) {
+            const err = await shell.openPath(targetPath);
+            if (err) return { success: false, error: err };
+        } else {
+            shell.showItemInFolder(targetPath);
+        }
+        return { success: true };
+    } catch (e) {
+        return { success: false, error: e.message };
     }
 });
 
@@ -218,12 +265,12 @@ ipcMain.handle('merge-files', async (event, data) => {
 
                     doc.end();
                     await new Promise((res, rej) => { stream.on('finish', res); stream.on('error', rej); });
-                    processedItems.push({ path: tempPdfPath, originalIndex: 0, rot: item.rot || 0, id: item.id, isTemp: true, parentName: item.parentName });
+                    processedItems.push({ path: tempPdfPath, originalIndex: 0, rot: item.rot || 0, id: item.id, isTemp: true, parentName: item.parentName, parentId: item.parentId });
                 } catch (e) {
                     failedFiles.push(path.basename(item.path));
                 }
             } else {
-                processedItems.push({ path: item.path, originalIndex: item.originalIndex, rot: item.rot || 0, id: item.id, parentName: item.parentName });
+                processedItems.push({ path: item.path, originalIndex: item.originalIndex, rot: item.rot || 0, id: item.id, parentName: item.parentName, parentId: item.parentId });
             }
         }
 
@@ -235,7 +282,7 @@ ipcMain.handle('merge-files', async (event, data) => {
 
         return new Promise((resolve) => {
             const runArgs = isPackaged ? [payloadFilePath] : [enginePath, payloadFilePath];
-            const runCmd = isPackaged ? enginePath : 'python';
+            const runCmd = isPackaged ? enginePath : (process.platform === 'win32' ? 'python' : 'python3');
 
             execFile(runCmd, runArgs, { maxBuffer: 1024 * 1024 * 50 }, (error, stdout, stderr) => {
                 try { fs.unlinkSync(payloadFilePath); } catch (e) { }
