@@ -355,396 +355,409 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
         if not nodes:
             continue
 
-        orig_rot_w = overlay.get('pageWidth', 0)
-        orig_rot_h = overlay.get('pageHeight', 0)
-        curr_rot_w = page.rect.width
-        curr_rot_h = page.rect.height
+        saved_rot = getattr(page, 'rotation', 0) or 0
+        if saved_rot != 0:
+            page.set_rotation(0)
 
-        scale = 1.0
-        if orig_rot_w > 0:
-            scale = max(curr_rot_w, curr_rot_h) / max(orig_rot_w, orig_rot_h)
+        try:
+            orig_rot_w = overlay.get('pageWidth', 0)
+            orig_rot_h = overlay.get('pageHeight', 0)
+            curr_rot_w = page.rect.width
+            curr_rot_h = page.rect.height
 
-        def get_pt(x, y):
-            return x * scale, y * scale
+            scale = 1.0
+            orig_max = max(orig_rot_w, orig_rot_h)
+            if orig_max > 0:
+                scale = max(curr_rot_w, curr_rot_h) / orig_max
 
-        # Pass 1: Precompute pixelated mosaic images for all BLUR nodes before any redaction
-        precomputed_blurs = {}
-        blur_rects = []
-        for idx, node in enumerate(nodes):
-            if node.get('type') != 'BLUR':
-                continue
-            x1, y1 = get_pt(node['x'], node['y'])
-            x2, y2 = get_pt(node['endX'], node['endY'])
-            rect = fitz.Rect(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)) & page.rect
-            if rect.width >= 2 and rect.height >= 2:
-                pix = page.get_pixmap(clip=rect, dpi=150, alpha=False)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                pixel_size = max(6, int(node.get('pixelSize', 12) * scale * (150.0 / 72.0)))
-                small_w = max(1, img.width // pixel_size)
-                small_h = max(1, img.height // pixel_size)
-                pixelated = img.resize((small_w, small_h), Image.Resampling.BILINEAR).resize(
-                    (img.width, img.height), Image.Resampling.NEAREST
-                )
-                out = io.BytesIO()
-                pixelated.save(out, format="PNG")
-                precomputed_blurs[idx] = (rect, out.getvalue())
-                blur_rects.append(rect)
+            def get_pt(x, y):
+                return x * scale, y * scale
 
-        # Pass 2: True PDF redaction of underlying text/image pixels inside BLUR rectangles
-        if redact_blur and blur_rects:
-            for brect in blur_rects:
-                page.add_redact_annot(brect, fill=False)
-            try:
-                redact_img_mode = getattr(fitz, 'PDF_REDACT_IMAGE_PIXELS', 2)
-                redact_line_mode = getattr(fitz, 'PDF_REDACT_LINE_ART_NONE', 0)
-                page.apply_redactions(images=redact_img_mode, graphics=redact_line_mode)
-            except TypeError:
-                page.apply_redactions(images=getattr(fitz, 'PDF_REDACT_IMAGE_PIXELS', 2))
-            stats["redactedRegions"] += len(blur_rects)
-
-        # Pass 3: Render all annotation nodes in original z-order
-        for node_idx, node in enumerate(nodes):
-            shape = page.new_shape()
-
-            ntype = node.get('type')
-            color = hex_to_rgb(node.get('color'))
-            fill_color = hex_to_rgb(node.get('fillColor'))
-            has_stroke = node.get('strokeStyle') != 'none' and node.get('thickness', 1) > 0 and color is not None
-            thickness = node.get('thickness', 1) * scale
-            stroke_opacity = node.get('strokeOpacity', node.get('opacity', 100)) / 100.0
-            fill_opacity = node.get('fillOpacity', node.get('opacity', 100)) / 100.0
-            dashes = get_dashes(node.get('strokeStyle', 'solid'), thickness)
-
-            blend_mode = node.get('blendMode', 'source-over')
-            if blend_mode == 'destination-out':
-                color = (1.0, 1.0, 1.0)
-                fill_color = (1.0, 1.0, 1.0)
-                has_stroke = True
-
-            if ntype in ('PATH', 'POLYLINE') and node.get('points'):
-                is_closed = node.get('closed', False)
-                effective_fill = fill_color if is_closed else None
-                if has_stroke or effective_fill is not None:
-                    pts = [get_pt(p['x'], p['y']) for p in node.get('points')]
-                    fitz_pts = [fitz.Point(x, y) for x, y in pts]
-                    if is_closed and len(fitz_pts) > 0:
-                        fitz_pts.append(fitz_pts[0])
-
-                    shape.draw_polyline(fitz_pts)
-                    shape.finish(
-                        color=color if has_stroke else None,
-                        fill=effective_fill,
-                        width=thickness,
-                        stroke_opacity=stroke_opacity,
-                        fill_opacity=fill_opacity,
-                        dashes=dashes,
-                        lineCap=1, lineJoin=1,
-                        closePath=is_closed
-                    )
-                    shape.commit()
-
-            elif ntype == 'SHAPE':
-                stype = node.get('shapeType')
+            # Pass 1: Precompute pixelated mosaic images for all BLUR nodes before any redaction
+            precomputed_blurs = {}
+            blur_rects = []
+            for idx, node in enumerate(nodes):
+                if node.get('type') != 'BLUR':
+                    continue
                 x1, y1 = get_pt(node['x'], node['y'])
                 x2, y2 = get_pt(node['endX'], node['endY'])
+                rect = fitz.Rect(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)) & page.rect
+                if rect.width >= 2 and rect.height >= 2:
+                    pix = page.get_pixmap(clip=rect, dpi=150, alpha=False)
+                    img = Image.open(io.BytesIO(pix.tobytes("png")))
+                    pixel_size = max(6, int(node.get('pixelSize', 12) * scale * (150.0 / 72.0)))
+                    small_w = max(1, img.width // pixel_size)
+                    small_h = max(1, img.height // pixel_size)
+                    pixelated = img.resize((small_w, small_h), Image.Resampling.BILINEAR).resize(
+                        (img.width, img.height), Image.Resampling.NEAREST
+                    )
+                    out = io.BytesIO()
+                    pixelated.save(out, format="PNG")
+                    precomputed_blurs[idx] = (rect, out.getvalue())
+                    blur_rects.append(rect)
 
-                if stype == 'LINE':
-                    if has_stroke:
-                        shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
-                        shape.finish(
-                            color=color,
-                            fill=None,
-                            width=thickness,
-                            stroke_opacity=stroke_opacity,
-                            fill_opacity=fill_opacity,
-                            dashes=dashes,
-                            lineCap=1, lineJoin=1,
-                            closePath=False
-                        )
-                        shape.commit()
-                elif stype == 'RECTANGLE':
-                    if has_stroke or fill_color is not None:
-                        ux1, uy1 = node['x'], node['y']
-                        ux2, uy2 = node['endX'], node['endY']
-                        pts = [
-                            get_pt(ux1, uy1),
-                            get_pt(ux2, uy1),
-                            get_pt(ux2, uy2),
-                            get_pt(ux1, uy2)
-                        ]
-                        fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
-                        if len(fitz_pts) > 0:
+            # Pass 2: True PDF redaction of underlying text/image pixels inside BLUR rectangles
+            if redact_blur and blur_rects:
+                for brect in blur_rects:
+                    page.add_redact_annot(brect, fill=False)
+                try:
+                    redact_img_mode = getattr(fitz, 'PDF_REDACT_IMAGE_PIXELS', 2)
+                    redact_line_mode = getattr(fitz, 'PDF_REDACT_LINE_ART_NONE', 0)
+                    page.apply_redactions(images=redact_img_mode, graphics=redact_line_mode)
+                except TypeError:
+                    page.apply_redactions(images=getattr(fitz, 'PDF_REDACT_IMAGE_PIXELS', 2))
+                stats["redactedRegions"] += len(blur_rects)
+
+            # Pass 3: Render all annotation nodes in original z-order
+            for node_idx, node in enumerate(nodes):
+                shape = page.new_shape()
+
+                ntype = node.get('type')
+                color = hex_to_rgb(node.get('color'))
+                fill_color = hex_to_rgb(node.get('fillColor'))
+                has_stroke = node.get('strokeStyle') != 'none' and node.get('thickness', 1) > 0 and color is not None
+                thickness = node.get('thickness', 1) * scale
+                stroke_opacity = node.get('strokeOpacity', node.get('opacity', 100)) / 100.0
+                fill_opacity = node.get('fillOpacity', node.get('opacity', 100)) / 100.0
+                dashes = get_dashes(node.get('strokeStyle', 'solid'), thickness)
+
+                blend_mode = node.get('blendMode', 'source-over')
+                if blend_mode == 'destination-out':
+                    color = (1.0, 1.0, 1.0)
+                    fill_color = (1.0, 1.0, 1.0)
+                    has_stroke = True
+
+                if ntype in ('PATH', 'POLYLINE') and node.get('points'):
+                    is_closed = node.get('closed', False)
+                    effective_fill = fill_color if is_closed else None
+                    if has_stroke or effective_fill is not None:
+                        pts = [get_pt(p['x'], p['y']) for p in node.get('points')]
+                        fitz_pts = [fitz.Point(x, y) for x, y in pts]
+                        if is_closed and len(fitz_pts) > 0:
                             fitz_pts.append(fitz_pts[0])
+
                         shape.draw_polyline(fitz_pts)
                         shape.finish(
                             color=color if has_stroke else None,
-                            fill=fill_color,
+                            fill=effective_fill,
                             width=thickness,
                             stroke_opacity=stroke_opacity,
                             fill_opacity=fill_opacity,
                             dashes=dashes,
                             lineCap=1, lineJoin=1,
-                            closePath=True
+                            closePath=is_closed
                         )
                         shape.commit()
-                elif stype == 'ELLIPSE':
-                    if has_stroke or fill_color is not None:
-                        ux1, uy1 = node['x'], node['y']
-                        ux2, uy2 = node['endX'], node['endY']
-                        pts = [
-                            get_pt(ux1, uy1),
-                            get_pt(ux2, uy1),
-                            get_pt(ux2, uy2),
-                            get_pt(ux1, uy2)
-                        ]
-                        quad = fitz.Quad(pts[0], pts[1], pts[3], pts[2])
-                        shape.draw_oval(quad)
+
+                elif ntype == 'SHAPE':
+                    stype = node.get('shapeType')
+                    x1, y1 = get_pt(node['x'], node['y'])
+                    x2, y2 = get_pt(node['endX'], node['endY'])
+
+                    if stype == 'LINE':
+                        if has_stroke:
+                            shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
+                            shape.finish(
+                                color=color,
+                                fill=None,
+                                width=thickness,
+                                stroke_opacity=stroke_opacity,
+                                fill_opacity=fill_opacity,
+                                dashes=dashes,
+                                lineCap=1, lineJoin=1,
+                                closePath=False
+                            )
+                            shape.commit()
+                    elif stype == 'RECTANGLE':
+                        if has_stroke or fill_color is not None:
+                            ux1, uy1 = node['x'], node['y']
+                            ux2, uy2 = node['endX'], node['endY']
+                            pts = [
+                                get_pt(ux1, uy1),
+                                get_pt(ux2, uy1),
+                                get_pt(ux2, uy2),
+                                get_pt(ux1, uy2)
+                            ]
+                            fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
+                            if len(fitz_pts) > 0:
+                                fitz_pts.append(fitz_pts[0])
+                            shape.draw_polyline(fitz_pts)
+                            shape.finish(
+                                color=color if has_stroke else None,
+                                fill=fill_color,
+                                width=thickness,
+                                stroke_opacity=stroke_opacity,
+                                fill_opacity=fill_opacity,
+                                dashes=dashes,
+                                lineCap=1, lineJoin=1,
+                                closePath=True
+                            )
+                            shape.commit()
+                    elif stype == 'ELLIPSE':
+                        if has_stroke or fill_color is not None:
+                            ux1, uy1 = node['x'], node['y']
+                            ux2, uy2 = node['endX'], node['endY']
+                            pts = [
+                                get_pt(ux1, uy1),
+                                get_pt(ux2, uy1),
+                                get_pt(ux2, uy2),
+                                get_pt(ux1, uy2)
+                            ]
+                            quad = fitz.Quad(pts[0], pts[1], pts[3], pts[2])
+                            shape.draw_oval(quad)
+                            shape.finish(
+                                color=color if has_stroke else None,
+                                fill=fill_color,
+                                width=thickness,
+                                stroke_opacity=stroke_opacity,
+                                fill_opacity=fill_opacity,
+                                dashes=dashes,
+                                lineCap=1, lineJoin=1,
+                                closePath=True
+                            )
+                            shape.commit()
+                    elif stype == 'ARROW':
+                        if has_stroke:
+                            shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
+                            shape.finish(
+                                color=color,
+                                width=thickness,
+                                stroke_opacity=stroke_opacity,
+                                dashes=dashes,
+                                lineCap=1, lineJoin=1,
+                                closePath=False
+                            )
+                            shape.commit()
+
+                            dx = x2 - x1
+                            dy = y2 - y1
+                            if math.hypot(dx, dy) > 0.5:
+                                shape = page.new_shape()
+                                angle = math.atan2(dy, dx)
+                                headlen = 12 * scale
+                                p3 = fitz.Point(x2 - headlen * math.cos(angle - math.pi / 6), y2 - headlen * math.sin(angle - math.pi / 6))
+                                p4 = fitz.Point(x2 - headlen * math.cos(angle + math.pi / 6), y2 - headlen * math.sin(angle + math.pi / 6))
+                                shape.draw_line(fitz.Point(x2, y2), p3)
+                                shape.draw_line(fitz.Point(x2, y2), p4)
+                                shape.finish(
+                                    color=color,
+                                    width=thickness,
+                                    stroke_opacity=stroke_opacity,
+                                    dashes=None,
+                                    lineCap=1, lineJoin=1,
+                                    closePath=False
+                                )
+                                shape.commit()
+
+                elif ntype == 'TEXT':
+                    txt = node.get('text', '')
+                    font_size = node.get('fontSize', 16) * scale
+                    node_rot = node.get('rotation', 0)
+
+                    lines = txt.split('\n')
+                    font = fitz.Font("helv")
+
+                    max_width = 0
+                    for line in lines:
+                        l = font.text_length(line, fontsize=font_size)
+                        if l > max_width:
+                            max_width = l
+
+                    text_h = font_size * len(lines)
+                    ux, uy = node['x'], node['y']
+
+                    tcolor = hex_to_rgb(node.get('textColor', node.get('color', '#000000')))
+                    if tcolor is None:
+                        tcolor = (0, 0, 0)
+
+                    if node.get('leaderHead') and node.get('leaderElbow'):
+                        hx = node['leaderHead']['x'] - ux
+                        hy = node['leaderHead']['y'] - uy
+                        ex = node['leaderElbow']['x'] - ux
+                        ey = node['leaderElbow']['y'] - uy
+
+                        if node_rot != 0:
+                            rad = -node_rot * math.pi / 180.0
+                            hx, hy = hx * math.cos(rad) - hy * math.sin(rad), hx * math.sin(rad) + hy * math.cos(rad)
+                            ex, ey = ex * math.cos(rad) - ey * math.sin(rad), ex * math.sin(rad) + ey * math.cos(rad)
+
+                        minX_local = -node.get('padding', 5) - 1
+                        maxX_local = (max_width/scale) + node.get('padding', 5) + 1
+                        minY_local = -node.get('padding', 5) - 1
+                        maxY_local = (text_h/scale) + node.get('padding', 5) + 1
+
+                        cx_local = (minX_local + maxX_local) / 2.0
+                        cy_local = (minY_local + maxY_local) / 2.0
+
+                        ix_local = cx_local
+                        iy_local = cy_local
+
+                        dx_local = cx_local - ex
+                        dy_local = cy_local - ey
+
+                        if dx_local != 0 or dy_local != 0:
+                            tX = -float('inf')
+                            tY = -float('inf')
+                            if dx_local > 0:
+                                tX = (minX_local - ex) / float(dx_local)
+                            elif dx_local < 0:
+                                tX = (maxX_local - ex) / float(dx_local)
+                            if dy_local > 0:
+                                tY = (minY_local - ey) / float(dy_local)
+                            elif dy_local < 0:
+                                tY = (maxY_local - ey) / float(dy_local)
+                            t = max(0, min(1, max(tX, tY)))
+                            ix_local = ex + t * dx_local
+                            iy_local = ey + t * dy_local
+
+                        if node_rot != 0:
+                            rad_back = node_rot * math.pi / 180.0
+                            ix_global = ux + (ix_local * math.cos(rad_back) - iy_local * math.sin(rad_back))
+                            iy_global = uy + (ix_local * math.sin(rad_back) + iy_local * math.cos(rad_back))
+                        else:
+                            ix_global = ux + ix_local
+                            iy_global = uy + iy_local
+
+                        p1 = get_pt(ix_global, iy_global)
+                        p2 = get_pt(node['leaderElbow']['x'], node['leaderElbow']['y'])
+                        p3 = get_pt(node['leaderHead']['x'], node['leaderHead']['y'])
+
+                        leader_color = color if color is not None else tcolor
+                        leader_width = thickness if thickness > 0 else 2 * scale
+                        leader_dashes = get_dashes(node.get('strokeStyle', 'solid'), leader_width)
+
+                        shape.draw_polyline([fitz.Point(*p1), fitz.Point(*p2), fitz.Point(*p3)])
                         shape.finish(
-                            color=color if has_stroke else None,
-                            fill=fill_color,
-                            width=thickness,
+                            color=leader_color,
+                            width=leader_width,
                             stroke_opacity=stroke_opacity,
-                            fill_opacity=fill_opacity,
-                            dashes=dashes,
-                            lineCap=1, lineJoin=1,
-                            closePath=True
-                        )
-                        shape.commit()
-                elif stype == 'ARROW':
-                    if has_stroke:
-                        shape.draw_line(fitz.Point(x1, y1), fitz.Point(x2, y2))
-                        shape.finish(
-                            color=color,
-                            width=thickness,
-                            stroke_opacity=stroke_opacity,
-                            dashes=dashes,
+                            dashes=leader_dashes,
                             lineCap=1, lineJoin=1,
                             closePath=False
                         )
                         shape.commit()
 
-                        dx = x2 - x1
-                        dy = y2 - y1
-                        if math.hypot(dx, dy) > 0.5:
+                        if math.hypot(p3[0] - p2[0], p3[1] - p2[1]) > 0.5:
                             shape = page.new_shape()
-                            angle = math.atan2(dy, dx)
+                            angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
                             headlen = 12 * scale
-                            p3 = fitz.Point(x2 - headlen * math.cos(angle - math.pi / 6), y2 - headlen * math.sin(angle - math.pi / 6))
-                            p4 = fitz.Point(x2 - headlen * math.cos(angle + math.pi / 6), y2 - headlen * math.sin(angle + math.pi / 6))
-                            shape.draw_line(fitz.Point(x2, y2), p3)
-                            shape.draw_line(fitz.Point(x2, y2), p4)
+                            p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
+                            p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
+                            shape.draw_line(fitz.Point(*p3), p4)
+                            shape.draw_line(fitz.Point(*p3), p5)
+
                             shape.finish(
-                                color=color,
-                                width=thickness,
+                                color=leader_color,
+                                width=leader_width,
                                 stroke_opacity=stroke_opacity,
                                 dashes=None,
                                 lineCap=1, lineJoin=1,
                                 closePath=False
                             )
                             shape.commit()
-
-            elif ntype == 'TEXT':
-                txt = node.get('text', '')
-                font_size = node.get('fontSize', 16) * scale
-                node_rot = node.get('rotation', 0)
-
-                lines = txt.split('\n')
-                font = fitz.Font("helv")
-
-                max_width = 0
-                for line in lines:
-                    l = font.text_length(line, fontsize=font_size)
-                    if l > max_width:
-                        max_width = l
-
-                text_h = font_size * len(lines)
-                ux, uy = node['x'], node['y']
-
-                tcolor = hex_to_rgb(node.get('textColor', node.get('color', '#000000')))
-                if tcolor is None:
-                    tcolor = (0, 0, 0)
-
-                if node.get('leaderHead') and node.get('leaderElbow'):
-                    hx = node['leaderHead']['x'] - ux
-                    hy = node['leaderHead']['y'] - uy
-                    ex = node['leaderElbow']['x'] - ux
-                    ey = node['leaderElbow']['y'] - uy
-
-                    if node_rot != 0:
-                        rad = -node_rot * math.pi / 180.0
-                        hx, hy = hx * math.cos(rad) - hy * math.sin(rad), hx * math.sin(rad) + hy * math.cos(rad)
-                        ex, ey = ex * math.cos(rad) - ey * math.sin(rad), ex * math.sin(rad) + ey * math.cos(rad)
-
-                    minX_local = -node.get('padding', 5) - 1
-                    maxX_local = (max_width/scale) + node.get('padding', 5) + 1
-                    minY_local = -node.get('padding', 5) - 1
-                    maxY_local = (text_h/scale) + node.get('padding', 5) + 1
-
-                    cx_local = (minX_local + maxX_local) / 2.0
-                    cy_local = (minY_local + maxY_local) / 2.0
-
-                    ix_local = cx_local
-                    iy_local = cy_local
-
-                    dx_local = cx_local - ex
-                    dy_local = cy_local - ey
-
-                    if dx_local != 0 or dy_local != 0:
-                        tX = -float('inf')
-                        tY = -float('inf')
-                        if dx_local > 0:
-                            tX = (minX_local - ex) / float(dx_local)
-                        elif dx_local < 0:
-                            tX = (maxX_local - ex) / float(dx_local)
-                        if dy_local > 0:
-                            tY = (minY_local - ey) / float(dy_local)
-                        elif dy_local < 0:
-                            tY = (maxY_local - ey) / float(dy_local)
-                        t = max(0, min(1, max(tX, tY)))
-                        ix_local = ex + t * dx_local
-                        iy_local = ey + t * dy_local
-
-                    if node_rot != 0:
-                        rad_back = node_rot * math.pi / 180.0
-                        ix_global = ux + (ix_local * math.cos(rad_back) - iy_local * math.sin(rad_back))
-                        iy_global = uy + (ix_local * math.sin(rad_back) + iy_local * math.cos(rad_back))
-                    else:
-                        ix_global = ux + ix_local
-                        iy_global = uy + iy_local
-
-                    p1 = get_pt(ix_global, iy_global)
-                    p2 = get_pt(node['leaderElbow']['x'], node['leaderElbow']['y'])
-                    p3 = get_pt(node['leaderHead']['x'], node['leaderHead']['y'])
-
-                    leader_color = color if color is not None else tcolor
-                    leader_width = thickness if thickness > 0 else 2 * scale
-                    leader_dashes = get_dashes(node.get('strokeStyle', 'solid'), leader_width)
-
-                    shape.draw_polyline([fitz.Point(*p1), fitz.Point(*p2), fitz.Point(*p3)])
-                    shape.finish(
-                        color=leader_color,
-                        width=leader_width,
-                        stroke_opacity=stroke_opacity,
-                        dashes=leader_dashes,
-                        lineCap=1, lineJoin=1,
-                        closePath=False
-                    )
-                    shape.commit()
-
-                    if math.hypot(p3[0] - p2[0], p3[1] - p2[1]) > 0.5:
                         shape = page.new_shape()
-                        angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
-                        headlen = 12 * scale
-                        p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
-                        p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
-                        shape.draw_line(fitz.Point(*p3), p4)
-                        shape.draw_line(fitz.Point(*p3), p5)
 
+                    def rotate_pt(px, py, ox, oy):
+                        if node_rot == 0:
+                            return px, py
+                        dx = px - ox
+                        dy = py - oy
+                        rad = node_rot * math.pi / 180.0
+                        rx = dx * math.cos(rad) - dy * math.sin(rad)
+                        ry = dx * math.sin(rad) + dy * math.cos(rad)
+                        return ox + rx, oy + ry
+
+                    if (has_stroke and thickness > 0) or fill_color is not None:
+                        minX = ux - node.get('padding', 5)
+                        maxX = ux + (max_width/scale) + node.get('padding', 5)
+                        minY = uy - node.get('padding', 5)
+                        maxY = uy + (text_h/scale) + node.get('padding', 5)
+                        pts = [
+                            get_pt(*rotate_pt(minX, minY, ux, uy)),
+                            get_pt(*rotate_pt(maxX, minY, ux, uy)),
+                            get_pt(*rotate_pt(maxX, maxY, ux, uy)),
+                            get_pt(*rotate_pt(minX, maxY, ux, uy))
+                        ]
+
+                        fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
+                        if len(fitz_pts) > 0:
+                            fitz_pts.append(fitz_pts[0])
+                        shape.draw_polyline(fitz_pts)
                         shape.finish(
-                            color=leader_color,
-                            width=leader_width,
+                            color=color if has_stroke and thickness > 0 else None,
+                            fill=fill_color,
+                            width=thickness,
                             stroke_opacity=stroke_opacity,
-                            dashes=None,
+                            fill_opacity=fill_opacity,
+                            dashes=dashes,
                             lineCap=1, lineJoin=1,
-                            closePath=False
+                            closePath=True
                         )
                         shape.commit()
-                    shape = page.new_shape()
 
-                def rotate_pt(px, py, ox, oy):
-                    if node_rot == 0:
-                        return px, py
-                    dx = px - ox
-                    dy = py - oy
-                    rad = node_rot * math.pi / 180.0
-                    rx = dx * math.cos(rad) - dy * math.sin(rad)
-                    ry = dx * math.sin(rad) + dy * math.cos(rad)
-                    return ox + rx, oy + ry
+                    baseline_ratio = node.get('baselineRatio')
+                    if not isinstance(baseline_ratio, (int, float)) or isinstance(baseline_ratio, bool) or not (0.65 <= baseline_ratio <= 0.95):
+                        baseline_ratio = 0.8
 
-                if (has_stroke and thickness > 0) or fill_color is not None:
-                    minX = ux - node.get('padding', 5)
-                    maxX = ux + (max_width/scale) + node.get('padding', 5)
-                    minY = uy - node.get('padding', 5)
-                    maxY = uy + (text_h/scale) + node.get('padding', 5)
-                    pts = [
-                        get_pt(*rotate_pt(minX, minY, ux, uy)),
-                        get_pt(*rotate_pt(maxX, minY, ux, uy)),
-                        get_pt(*rotate_pt(maxX, maxY, ux, uy)),
-                        get_pt(*rotate_pt(minX, maxY, ux, uy))
-                    ]
+                    for idx, line in enumerate(lines):
+                        l_ox = ux
+                        l_oy = uy + idx * (font_size/scale)
+                        y_adjusted = l_oy + (font_size/scale) * baseline_ratio
 
-                    fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
-                    if len(fitz_pts) > 0:
-                        fitz_pts.append(fitz_pts[0])
-                    shape.draw_polyline(fitz_pts)
-                    shape.finish(
-                        color=color if has_stroke and thickness > 0 else None,
-                        fill=fill_color,
-                        width=thickness,
-                        stroke_opacity=stroke_opacity,
-                        fill_opacity=fill_opacity,
-                        dashes=dashes,
-                        lineCap=1, lineJoin=1,
-                        closePath=True
-                    )
+                        rx_unscaled, ry_unscaled = rotate_pt(l_ox, y_adjusted, ux, uy)
+                        rx, ry = get_pt(rx_unscaled, ry_unscaled)
+
+                        kwargs = {
+                            "fontsize": font_size,
+                            "fontname": "helv",
+                            "color": tcolor,
+                            "fill_opacity": stroke_opacity
+                        }
+                        if node_rot != 0:
+                            kwargs["morph"] = (fitz.Point(rx, ry), fitz.Matrix(-node_rot))
+
+                        page.insert_text(fitz.Point(rx, ry), line, **kwargs)
+
+                elif ntype == 'BLUR':
+                    if node_idx in precomputed_blurs:
+                        rect, mosaic_bytes = precomputed_blurs[node_idx]
+                        page.insert_image(rect, stream=mosaic_bytes, overlay=True)
+
+                elif ntype == 'STEP':
+                    cx, cy = get_pt(node['x'], node['y'])
+                    radius = node.get('radius', 14) * scale
+                    badge_color = color if color is not None else (0.937, 0.267, 0.267)
+                    center = fitz.Point(cx, cy)
+
+                    shape.draw_circle(center, radius + 1.5 * scale)
+                    shape.finish(color=None, fill=(1.0, 1.0, 1.0), fill_opacity=0.92)
                     shape.commit()
 
-                for idx, line in enumerate(lines):
-                    l_ox = ux
-                    l_oy = uy + idx * (font_size/scale)
-                    y_adjusted = l_oy + (font_size/scale) * 0.8
+                    shape = page.new_shape()
+                    shape.draw_circle(center, radius)
+                    shape.finish(color=None, fill=badge_color, fill_opacity=stroke_opacity)
+                    shape.commit()
 
-                    rx_unscaled, ry_unscaled = rotate_pt(l_ox, y_adjusted, ux, uy)
-                    rx, ry = get_pt(rx_unscaled, ry_unscaled)
-
+                    num_str = str(node.get('number', 1))
+                    font_size = radius * 1.15
+                    bold_font = fitz.Font("hebo")
+                    tw = bold_font.text_length(num_str, fontsize=font_size)
+                    tx = cx - tw / 2.0
+                    ty = cy + font_size * 0.36
+                    node_rot = node.get('rotation', 0)
                     kwargs = {
                         "fontsize": font_size,
-                        "fontname": "helv",
-                        "color": tcolor,
+                        "fontname": "hebo",
+                        "color": (1.0, 1.0, 1.0),
                         "fill_opacity": stroke_opacity
                     }
                     if node_rot != 0:
-                        kwargs["morph"] = (fitz.Point(rx, ry), fitz.Matrix(-node_rot))
-
-                    page.insert_text(fitz.Point(rx, ry), line, **kwargs)
-
-            elif ntype == 'BLUR':
-                if node_idx in precomputed_blurs:
-                    rect, mosaic_bytes = precomputed_blurs[node_idx]
-                    page.insert_image(rect, stream=mosaic_bytes, overlay=True)
-
-            elif ntype == 'STEP':
-                cx, cy = get_pt(node['x'], node['y'])
-                radius = node.get('radius', 14) * scale
-                badge_color = color if color is not None else (0.937, 0.267, 0.267)
-                center = fitz.Point(cx, cy)
-
-                shape.draw_circle(center, radius + 1.5 * scale)
-                shape.finish(color=None, fill=(1.0, 1.0, 1.0), fill_opacity=0.92)
-                shape.commit()
-
-                shape = page.new_shape()
-                shape.draw_circle(center, radius)
-                shape.finish(color=None, fill=badge_color, fill_opacity=stroke_opacity)
-                shape.commit()
-
-                num_str = str(node.get('number', 1))
-                font_size = radius * 1.15
-                bold_font = fitz.Font("hebo")
-                tw = bold_font.text_length(num_str, fontsize=font_size)
-                tx = cx - tw / 2.0
-                ty = cy + font_size * 0.36
-                node_rot = node.get('rotation', 0)
-                kwargs = {
-                    "fontsize": font_size,
-                    "fontname": "hebo",
-                    "color": (1.0, 1.0, 1.0),
-                    "fill_opacity": stroke_opacity
-                }
-                if node_rot != 0:
-                    kwargs["morph"] = (center, fitz.Matrix(-node_rot))
-                page.insert_text(fitz.Point(tx, ty), num_str, **kwargs)
-        changed = True
+                        kwargs["morph"] = (center, fitz.Matrix(-node_rot))
+                    page.insert_text(fitz.Point(tx, ty), num_str, **kwargs)
+            changed = True
+        finally:
+            if saved_rot != 0:
+                page.set_rotation(saved_rot)
 
     return changed
 

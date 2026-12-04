@@ -3026,7 +3026,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             img.src = pageObj.annotationData.dataUrl;
                             await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; });
 
-                            const diffRot = ((pageObj.rot || 0) - (pageObj.annotationData.rotation || 0)) % 360;
+                            const diffRot = pageObj.annotationData._unrotated
+                                ? totalRot
+                                : (((pageObj.rot || 0) - (pageObj.annotationData.rotation || 0)) % 360);
                             const normalizedDiff = diffRot < 0 ? diffRot + 360 : diffRot;
 
                             context.save();

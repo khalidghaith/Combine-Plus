@@ -979,6 +979,15 @@ function drawAnnotation(ctx, annot) {
         }
         ctx.textBaseline = 'top';
         ctx.font = `${annot.fontSize}px ${annot.fontFamily}`;
+        if (annot.fontSize > 0) {
+            const capMetrics = ctx.measureText('H');
+            if (typeof capMetrics.actualBoundingBoxDescent === 'number' && capMetrics.actualBoundingBoxDescent > 0) {
+                const ratio = capMetrics.actualBoundingBoxDescent / annot.fontSize;
+                if (ratio >= 0.65 && ratio <= 0.95) {
+                    annot.baselineRatio = Number(ratio.toFixed(4));
+                }
+            }
+        }
         const padding = (annot.padding || 5);
         const lines = (annot.text || ' ').split('\n');
         const textHeight = annot.fontSize;
@@ -2907,9 +2916,9 @@ function loadAnnotations(pageId) {
         AnnotationState.historyStack = [];
         AnnotationState.redoStack = [];
     }
-    AnnotationState.initialSnapshot = JSON.stringify(getActiveAnnotations());
     updateUndoRedoUI();
     renderAnnotations();
+    AnnotationState.initialSnapshot = JSON.stringify(getActiveAnnotations());
 }
 
 /**
@@ -2943,22 +2952,20 @@ function saveCurrentPageAnnotations() {
         return;
     }
 
-    // Generate PNG for baking into the final PDF
-    const pageWidth = pdfRenderState.width / pdfRenderState.scale;
-    const pageHeight = pdfRenderState.height / pdfRenderState.scale;
+    // Generate PNG in the 0°-unrotated frame (matches getAnnotationImageDataUrl's rotation=0 render)
+    const curRot = ((pdfRenderState.rotation || 0) % 360 + 360) % 360;
+    const rawW = pdfRenderState.width / pdfRenderState.scale;
+    const rawH = pdfRenderState.height / pdfRenderState.scale;
+    const pageWidth = (curRot === 90 || curRot === 270) ? rawH : rawW;
+    const pageHeight = (curRot === 90 || curRot === 270) ? rawW : rawH;
     const dataUrl = getAnnotationImageDataUrl(pageWidth, pageHeight);
-
-    let pageRot = 0;
-    if (typeof window.getPageRotation === 'function') {
-        pageRot = window.getPageRotation(pdfRenderState.pageId);
-    }
 
     if (window.updatePageAnnotation) {
         window.updatePageAnnotation(pdfRenderState.pageId, {
             dataUrl,
             pageWidth,
             pageHeight,
-            rotation: pageRot,
+            rotation: 0,
             _unrotated: true, // Tag identifying it uses the new robust rotation system
             nodes: JSON.parse(serialized)
         });
