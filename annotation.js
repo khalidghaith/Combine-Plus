@@ -1022,35 +1022,37 @@ function drawAnnotation(ctx, annot) {
                 intersectY = elbowY + t * dy;
             }
 
-            const hasLeaderStroke = annot.strokeStyle !== 'none' && annot.color && annot.color !== 'transparent' && annot.thickness > 0;
-            if (hasLeaderStroke) {
-                ctx.save();
-                ctx.strokeStyle = hexToRgba(annot.color, sOpacity);
-                ctx.lineWidth = annot.thickness;
-                if (annot.strokeStyle === 'dashed') ctx.setLineDash([annot.thickness * 3, annot.thickness * 3]);
-                else if (annot.strokeStyle === 'dotted') ctx.setLineDash([annot.thickness, annot.thickness * 2]);
-                else ctx.setLineDash([]);
+            const leaderColor = (annot.color && annot.color !== 'transparent')
+                ? annot.color
+                : ((annot.textColor && annot.textColor !== 'transparent') ? annot.textColor : '#000000');
+            const leaderWidth = annot.thickness > 0 ? annot.thickness : 2;
 
-                ctx.beginPath();
-                ctx.moveTo(intersectX, intersectY);
-                ctx.lineTo(elbowX, elbowY);
-                ctx.lineTo(headX, headY);
-                ctx.stroke();
+            ctx.save();
+            ctx.strokeStyle = hexToRgba(leaderColor, sOpacity);
+            ctx.lineWidth = leaderWidth;
+            if (annot.strokeStyle === 'dashed') ctx.setLineDash([leaderWidth * 3, leaderWidth * 3]);
+            else if (annot.strokeStyle === 'dotted') ctx.setLineDash([leaderWidth, leaderWidth * 2]);
+            else ctx.setLineDash([]);
 
-                const angle = Math.atan2(headY - elbowY, headX - elbowX);
-                const headlen = 12;
+            ctx.beginPath();
+            ctx.moveTo(intersectX, intersectY);
+            ctx.lineTo(elbowX, elbowY);
+            ctx.lineTo(headX, headY);
+            ctx.stroke();
 
-                ctx.save();
-                ctx.setLineDash([]);
-                ctx.beginPath();
-                ctx.moveTo(headX, headY);
-                ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
-                ctx.moveTo(headX, headY);
-                ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
-                ctx.stroke();
-                ctx.restore();
-                ctx.restore();
-            }
+            const angle = Math.atan2(headY - elbowY, headX - elbowX);
+            const headlen = 12;
+
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(headX, headY);
+            ctx.lineTo(headX - headlen * Math.cos(angle - Math.PI / 6), headY - headlen * Math.sin(angle - Math.PI / 6));
+            ctx.moveTo(headX, headY);
+            ctx.lineTo(headX - headlen * Math.cos(angle + Math.PI / 6), headY - headlen * Math.sin(angle + Math.PI / 6));
+            ctx.stroke();
+            ctx.restore();
+            ctx.restore();
         }
 
         if (annot.fillColor && annot.fillColor !== 'transparent') {

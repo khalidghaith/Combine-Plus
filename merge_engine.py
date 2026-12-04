@@ -534,6 +534,10 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                 text_h = font_size * len(lines)
                 ux, uy = node['x'], node['y']
 
+                tcolor = hex_to_rgb(node.get('textColor', node.get('color', '#000000')))
+                if tcolor is None:
+                    tcolor = (0, 0, 0)
+
                 if node.get('leaderHead') and node.get('leaderElbow'):
                     hx = node['leaderHead']['x'] - ux
                     hy = node['leaderHead']['y'] - uy
@@ -586,36 +590,39 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                     p2 = get_pt(node['leaderElbow']['x'], node['leaderElbow']['y'])
                     p3 = get_pt(node['leaderHead']['x'], node['leaderHead']['y'])
 
-                    if has_stroke:
-                        shape.draw_polyline([fitz.Point(*p1), fitz.Point(*p2), fitz.Point(*p3)])
-                        shape.finish(
-                            color=color if has_stroke else None,
-                            width=thickness,
-                            stroke_opacity=stroke_opacity,
-                            dashes=dashes,
-                            lineCap=1, lineJoin=1,
-                            closePath=False
-                        )
-                        shape.commit()
+                    leader_color = color if color is not None else tcolor
+                    leader_width = thickness if thickness > 0 else 2 * scale
+                    leader_dashes = get_dashes(node.get('strokeStyle', 'solid'), leader_width)
 
-                        shape = page.new_shape()
-                        angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
-                        headlen = 12 * scale
-                        p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
-                        p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
-                        shape.draw_line(fitz.Point(*p3), p4)
-                        shape.draw_line(fitz.Point(*p3), p5)
+                    shape.draw_polyline([fitz.Point(*p1), fitz.Point(*p2), fitz.Point(*p3)])
+                    shape.finish(
+                        color=leader_color,
+                        width=leader_width,
+                        stroke_opacity=stroke_opacity,
+                        dashes=leader_dashes,
+                        lineCap=1, lineJoin=1,
+                        closePath=False
+                    )
+                    shape.commit()
 
-                        shape.finish(
-                            color=color if has_stroke else None,
-                            width=thickness,
-                            stroke_opacity=stroke_opacity,
-                            dashes=None,
-                            lineCap=1, lineJoin=1,
-                            closePath=False
-                        )
-                        shape.commit()
-                        shape = page.new_shape()
+                    shape = page.new_shape()
+                    angle = math.atan2(p3[1] - p2[1], p3[0] - p2[0])
+                    headlen = 12 * scale
+                    p4 = fitz.Point(p3[0] - headlen * math.cos(angle - math.pi / 6), p3[1] - headlen * math.sin(angle - math.pi / 6))
+                    p5 = fitz.Point(p3[0] - headlen * math.cos(angle + math.pi / 6), p3[1] - headlen * math.sin(angle + math.pi / 6))
+                    shape.draw_line(fitz.Point(*p3), p4)
+                    shape.draw_line(fitz.Point(*p3), p5)
+
+                    shape.finish(
+                        color=leader_color,
+                        width=leader_width,
+                        stroke_opacity=stroke_opacity,
+                        dashes=None,
+                        lineCap=1, lineJoin=1,
+                        closePath=False
+                    )
+                    shape.commit()
+                    shape = page.new_shape()
 
                 def rotate_pt(px, py, ox, oy):
                     if node_rot == 0:
@@ -627,36 +634,33 @@ def _apply_annotations_to_doc(doc, overlays, items_list, redact_blur, report, st
                     ry = dx * math.sin(rad) + dy * math.cos(rad)
                     return ox + rx, oy + ry
 
-                minX = ux - node.get('padding', 5)
-                maxX = ux + (max_width/scale) + node.get('padding', 5)
-                minY = uy - node.get('padding', 5)
-                maxY = uy + (text_h/scale) + node.get('padding', 5)
-                pts = [
-                    get_pt(*rotate_pt(minX, minY, ux, uy)),
-                    get_pt(*rotate_pt(maxX, minY, ux, uy)),
-                    get_pt(*rotate_pt(maxX, maxY, ux, uy)),
-                    get_pt(*rotate_pt(minX, maxY, ux, uy))
-                ]
+                if (has_stroke and thickness > 0) or fill_color is not None:
+                    minX = ux - node.get('padding', 5)
+                    maxX = ux + (max_width/scale) + node.get('padding', 5)
+                    minY = uy - node.get('padding', 5)
+                    maxY = uy + (text_h/scale) + node.get('padding', 5)
+                    pts = [
+                        get_pt(*rotate_pt(minX, minY, ux, uy)),
+                        get_pt(*rotate_pt(maxX, minY, ux, uy)),
+                        get_pt(*rotate_pt(maxX, maxY, ux, uy)),
+                        get_pt(*rotate_pt(minX, maxY, ux, uy))
+                    ]
 
-                fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
-                if len(fitz_pts) > 0:
-                    fitz_pts.append(fitz_pts[0])
-                shape.draw_polyline(fitz_pts)
-                shape.finish(
-                    color=color if has_stroke and thickness > 0 else None,
-                    fill=fill_color,
-                    width=thickness,
-                    stroke_opacity=stroke_opacity,
-                    fill_opacity=fill_opacity,
-                    dashes=dashes,
-                    lineCap=1, lineJoin=1,
-                    closePath=True
-                )
-                shape.commit()
-
-                tcolor = hex_to_rgb(node.get('textColor', node.get('color', '#000000')))
-                if tcolor is None:
-                    tcolor = (0, 0, 0)
+                    fitz_pts = [fitz.Point(p[0], p[1]) for p in pts]
+                    if len(fitz_pts) > 0:
+                        fitz_pts.append(fitz_pts[0])
+                    shape.draw_polyline(fitz_pts)
+                    shape.finish(
+                        color=color if has_stroke and thickness > 0 else None,
+                        fill=fill_color,
+                        width=thickness,
+                        stroke_opacity=stroke_opacity,
+                        fill_opacity=fill_opacity,
+                        dashes=dashes,
+                        lineCap=1, lineJoin=1,
+                        closePath=True
+                    )
+                    shape.commit()
 
                 for idx, line in enumerate(lines):
                     l_ox = ux
