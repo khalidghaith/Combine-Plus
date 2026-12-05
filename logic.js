@@ -2358,6 +2358,41 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    window.viewerRotatePage = function (delta) {
+        if (!state.viewer.isOpen || !state.viewer.pageId) return;
+        const pageObj = findPageObject(state.viewer.pageId);
+        if (!pageObj) return;
+
+        // Commit any active floating text editor before changing orientation
+        if (typeof window.commitActiveTextEditor === 'function') {
+            window.commitActiveTextEditor(true);
+        }
+
+        const nextRot = (((pageObj.rot || 0) + delta) % 360 + 360) % 360;
+        if (nextRot === (pageObj.rot || 0)) return;
+
+        saveState();
+        pageObj.rot = nextRot;
+        pageObj.thumbSrc = null;
+        state.viewer.rotation = nextRot;
+
+        if (window.viewerFitPage) {
+            window.viewerFitPage();
+        } else {
+            setViewerScale(state.viewer.scale);
+        }
+
+        if (viewerPage) {
+            if (state.viewer.renderDebounce) {
+                clearTimeout(state.viewer.renderDebounce);
+                state.viewer.renderDebounce = null;
+            }
+            renderViewerCanvas();
+        }
+
+        render();
+    };
+
     function setViewerScale(s) {
         state.viewer.scale = s;
         dom.viewerScaleInput.value = Math.round(s * 100) + '%';
@@ -2515,9 +2550,33 @@ document.addEventListener('DOMContentLoaded', () => {
         btnFitPage.title = "Fit Page (F)";
         toolbar.appendChild(btnFitPage);
 
+        const divRotateLeft = document.createElement('div');
+        divRotateLeft.className = "w-px h-4 bg-[var(--border)] mx-1";
+        toolbar.appendChild(divRotateLeft);
+
+        const btnRotateLeft = document.createElement('button');
+        btnRotateLeft.id = 'btn-viewer-rotate-left';
+        btnRotateLeft.className = btnClass;
+        btnRotateLeft.innerHTML = '<i class="fas fa-undo-alt text-xs"></i>';
+        btnRotateLeft.title = "Rotate Left 90°";
+        btnRotateLeft.onclick = () => window.viewerRotatePage(-90);
+        toolbar.appendChild(btnRotateLeft);
+
+        const btnRotateRight = document.createElement('button');
+        btnRotateRight.id = 'btn-viewer-rotate-right';
+        btnRotateRight.className = btnClass;
+        btnRotateRight.innerHTML = '<i class="fas fa-redo-alt text-xs"></i>';
+        btnRotateRight.title = "Rotate Right 90°";
+        btnRotateRight.onclick = () => window.viewerRotatePage(90);
+        toolbar.appendChild(btnRotateRight);
+
+        const divRotateRight = document.createElement('div');
+        divRotateRight.className = "w-px h-4 bg-[var(--border)] mx-1";
+        toolbar.appendChild(divRotateRight);
+
         const btnCopy = document.createElement('button');
         btnCopy.id = 'btn-viewer-copy';
-        btnCopy.className = "w-8 h-8 rounded-full hover:bg-[var(--hover-bg)] flex items-center justify-center transition-colors text-[var(--text-sub)] ml-1";
+        btnCopy.className = btnClass;
         btnCopy.innerHTML = '<i class="fas fa-copy text-xs"></i>';
         btnCopy.title = "Copy Annotated Image (Ctrl+C)";
         btnCopy.onclick = () => {
@@ -2693,8 +2752,9 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         // Capture scale & rotation at render-START time so the completion callback uses
-        // the correct values even if the user zooms again during the async render.
+        // the correct values even if the user zooms or rotates again during the async render.
         const capturedScale = state.viewer.scale;
+        const capturedRotation = rotation;
         const capturedPageId = state.viewer.pageId;
 
         viewerRenderTask = viewerPage.render(renderContext);
@@ -2708,13 +2768,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (child !== canvas) child.remove();
             });
 
-            // Fire viewerRendered with the CAPTURED scale (not current state.viewer.scale).
+            // Fire viewerRendered with the CAPTURED scale & rotation (not current stale state).
             // This ensures the annotation canvas matches the PDF that was actually rendered.
-            // If the user has already zoomed to a new scale, the immediate dispatch from
-            // setViewerScale has already updated the annotation canvas to the new scale,
-            // so we should NOT override it with the stale render's scale.
-            if (capturedScale === state.viewer.scale) {
-                const capturedRotation = ((viewerPage.rotate || 0) + (state.viewer.rotation || 0)) % 360;
+            // If the user has already zoomed or rotated again, the immediate dispatch from
+            // setViewerScale has already updated the annotation canvas, so skip stale dispatches.
+            const currentRotation = ((viewerPage.rotate || 0) + (state.viewer.rotation || 0)) % 360;
+            if (capturedScale === state.viewer.scale && capturedRotation === currentRotation) {
                 const finalVP = viewerPage.getViewport({ scale: capturedScale, rotation: capturedRotation });
                 window.dispatchEvent(new CustomEvent('viewerRendered', {
                     detail: {
@@ -2728,8 +2787,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }));
             }
-            // If scale has changed, the annotation canvas is already up-to-date from
-            // the immediate dispatch in setViewerScale — no action needed.
+            // If scale or rotation has changed, the annotation canvas is already up-to-date
+            // from the immediate dispatch in setViewerScale — no action needed.
         }).catch(() => { });
     }
 
