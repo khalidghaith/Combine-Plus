@@ -2119,6 +2119,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let viewerPdfDoc = null;
     let viewerPage = null;
     let viewerRenderTask = null;
+    let viewerNeedsGridRefresh = false;
     let viewerBaseDims = { w: 0, h: 0 };
 
     window.openViewer = async function (pageId) {
@@ -2156,6 +2157,10 @@ document.addEventListener('DOMContentLoaded', () => {
     window.closeViewer = function () {
         if (typeof window.saveCurrentPageAnnotations === 'function') {
             window.saveCurrentPageAnnotations();
+        }
+        if (viewerNeedsGridRefresh) {
+            viewerNeedsGridRefresh = false;
+            render();
         }
         state.viewer.isOpen = false;
         dom.viewerModal.classList.add('opacity-0');
@@ -2383,15 +2388,40 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (viewerPage) {
+            viewerNeedsGridRefresh = true;
             if (state.viewer.renderDebounce) {
                 clearTimeout(state.viewer.renderDebounce);
                 state.viewer.renderDebounce = null;
             }
             renderViewerCanvas();
+        } else {
+            render();
         }
-
-        render();
     };
+
+    function syncExistingPdfCanvasTransform(cssViewport, totalRotation) {
+        const existingCanvas = dom.viewerContent.querySelector('canvas');
+        if (!existingCanvas) return;
+        if (existingCanvas.dataset.renderedPageId !== String(state.viewer.pageId || '')) return;
+        const renderedRot = parseInt(existingCanvas.dataset.renderedRotation, 10);
+        if (Number.isNaN(renderedRot)) return;
+
+        const diffRot = (((totalRotation - renderedRot) % 360) + 360) % 360;
+        if (diffRot === 0) {
+            existingCanvas.style.width = '100%';
+            existingCanvas.style.height = '100%';
+            existingCanvas.style.left = '0';
+            existingCanvas.style.top = '0';
+            existingCanvas.style.transform = '';
+        } else {
+            const swapped = diffRot % 180 !== 0;
+            existingCanvas.style.width = `${swapped ? cssViewport.height : cssViewport.width}px`;
+            existingCanvas.style.height = `${swapped ? cssViewport.width : cssViewport.height}px`;
+            existingCanvas.style.left = '50%';
+            existingCanvas.style.top = '50%';
+            existingCanvas.style.transform = `translate(-50%, -50%) rotate(${diffRot}deg)`;
+        }
+    }
 
     function setViewerScale(s) {
         state.viewer.scale = s;
@@ -2407,6 +2437,9 @@ document.addEventListener('DOMContentLoaded', () => {
             // Canvas is 100% w/h so it auto-resizes with container
             dom.viewerContent.style.width = `100%`;
             dom.viewerContent.style.height = `100%`;
+            dom.viewerContent.style.position = 'relative';
+            dom.viewerContent.style.overflow = 'hidden';
+            syncExistingPdfCanvasTransform(cssViewport, rotation);
 
             // *** IMMEDIATELY notify the annotation canvas to resize & re-render ***
             // This prevents the CSS-stretch artifact where the old canvas buffer is
@@ -2619,6 +2652,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (typeof window.saveCurrentPageAnnotations === 'function') {
                 window.saveCurrentPageAnnotations();
             }
+            if (viewerNeedsGridRefresh) {
+                viewerNeedsGridRefresh = false;
+                render();
+            }
             // Notify annotation canvas that page is changing (clears per-page annotations)
             window.dispatchEvent(new CustomEvent('viewerPageChanged'));
             state.viewer.pageId = allPages[newIdx].id;
@@ -2730,11 +2767,14 @@ document.addEventListener('DOMContentLoaded', () => {
         dom.viewerContent.style.height = `${cssViewport.height}px`;
         dom.viewerContent.style.maxWidth = 'none';
         dom.viewerContent.style.maxHeight = 'none';
+        dom.viewerContent.style.position = 'relative';
+        dom.viewerContent.style.overflow = 'hidden';
         dom.viewerContentWrapper.style.minWidth = '0';
         dom.viewerContentWrapper.style.minHeight = '0';
         dom.viewerContentWrapper.style.flexShrink = '0';
         dom.viewerContentWrapper.style.position = 'relative';
         dom.viewerContentWrapper.style.margin = 'auto';
+        syncExistingPdfCanvasTransform(cssViewport, rotation);
 
         // Double buffering: Create new canvas, render, then swap
         const canvas = document.createElement('canvas');
@@ -2745,6 +2785,8 @@ document.addEventListener('DOMContentLoaded', () => {
         canvas.style.maxWidth = 'none';
         canvas.style.maxHeight = 'none';
         canvas.className = "block absolute top-0 left-0";
+        canvas.dataset.renderedRotation = String(rotation);
+        canvas.dataset.renderedPageId = String(state.viewer.pageId || '');
 
         const renderContext = {
             canvasContext: canvas.getContext('2d'),
@@ -2757,10 +2799,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const capturedRotation = rotation;
         const capturedPageId = state.viewer.pageId;
 
-        viewerRenderTask = viewerPage.render(renderContext);
-        viewerRenderTask.promise.then(() => {
+        const thisRenderTask = viewerPage.render(renderContext);
+        viewerRenderTask = thisRenderTask;
+        thisRenderTask.promise.then(() => {
+            if (!viewerPage || capturedPageId !== state.viewer.pageId) {
+                return;
+            }
+            const currentRotation = ((viewerPage.rotate || 0) + (state.viewer.rotation || 0)) % 360;
+            if (capturedRotation !== currentRotation) {
+                return;
+            }
+
             dom.viewerLoading.classList.add('hidden');
-            viewerRenderTask = null;
+            if (viewerRenderTask === thisRenderTask) {
+                viewerRenderTask = null;
+            }
 
             // Append new canvas and remove old content
             dom.viewerContent.appendChild(canvas);
@@ -2770,10 +2823,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Fire viewerRendered with the CAPTURED scale & rotation (not current stale state).
             // This ensures the annotation canvas matches the PDF that was actually rendered.
-            // If the user has already zoomed or rotated again, the immediate dispatch from
+            // If the user has already zoomed again, the immediate dispatch from
             // setViewerScale has already updated the annotation canvas, so skip stale dispatches.
-            const currentRotation = ((viewerPage.rotate || 0) + (state.viewer.rotation || 0)) % 360;
-            if (capturedScale === state.viewer.scale && capturedRotation === currentRotation) {
+            if (capturedScale === state.viewer.scale) {
                 const finalVP = viewerPage.getViewport({ scale: capturedScale, rotation: capturedRotation });
                 window.dispatchEvent(new CustomEvent('viewerRendered', {
                     detail: {
@@ -2787,7 +2839,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }));
             }
-            // If scale or rotation has changed, the annotation canvas is already up-to-date
+
+            if (viewerNeedsGridRefresh) {
+                viewerNeedsGridRefresh = false;
+                render();
+            }
+            // If scale has changed, the annotation canvas is already up-to-date
             // from the immediate dispatch in setViewerScale — no action needed.
         }).catch(() => { });
     }
